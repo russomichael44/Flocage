@@ -286,15 +286,25 @@ export async function buildGarment(def, hOverride) {
       const S = [O[0] + dx * t, O[1] + dy * t, O[2] + dz * t];
       for (let k = 0; k < 3; k++) P[i * 3 + k] = S[k] + (P[i * 3 + k] - S[k]) * keep;
     };
+    // edge of the size adjuster opening on the two back panels (strap attachment + arch), pattern space
+    const openEdge = {};
+    for (const id of ['panelBR', 'panelBL']) {
+      const pc = g.pieces.find((q) => q.id === id);
+      openEdge[id] = ['strapSide', 'arch'].flatMap((n) => densify(pc.segments.find((sg) => sg.name === n).path, 24));
+    }
+    const distTo = (pts, x, y) => { let m = Infinity; for (const q of pts) m = Math.min(m, (q[0] - x) ** 2 + (q[1] - y) ** 2); return Math.sqrt(m); };
     for (let i = 0; i < asm.N; i++) {
       if (asm.pieceOf[i] === bi) continue;
       project(asm.pos, i, 0.18);
       project(smooth, i, 0);
-      // along the base the crown is sewn flat onto the brim: use the pattern laid on the form,
-      // free of the gathering the simulation leaves there
+      // along the base the crown is sewn flat onto the brim, and around the back opening the free edge is
+      // bound with tape: use the pattern laid on the form there, free of the gathering the simulation leaves at
+      // the base and of the pull that lifts the unsupported edge of the opening
       const pc = g.pieces[asm.pieceOf[i]];
       const [xb, yb] = asm.all2d[i];
-      const r = pc.id === 'strap' ? 0 : Math.min(1, Math.max(0, (yb - 0.4) / 3.2)), w = r * r * (3 - 2 * r);
+      let r = pc.id === 'strap' ? 0 : Math.min(1, Math.max(0, (yb - 0.4) / 3.2));
+      if (openEdge[pc.id]) r = Math.min(r, Math.max(0, (distTo(openEdge[pc.id], xb, yb) - 0.3) / 4));
+      const w = r * r * (3 - 2 * r);
       if (w >= 1) continue;
       const q = place(pc.id, xb, yb);
       for (const P of [asm.pos, smooth]) for (let k = 0; k < 3; k++) P[i * 3 + k] = q[k] + (P[i * 3 + k] - q[k]) * w;

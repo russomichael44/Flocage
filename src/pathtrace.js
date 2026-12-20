@@ -1,5 +1,5 @@
-// Catalogue render: GPU path tracing (three-gpu-pathtracer) of the garment in the studio, on this computer,
-// up to 3840 px. Builds a dedicated scene that shares geometry and textures with the live view.
+// Photoreal pictures: GPU path tracing (three-gpu-pathtracer) of the garment in the studio, on this device.
+// Builds a dedicated scene that shares geometry and textures with the live view.
 import * as THREE from 'three';
 import { WebGLPathTracer } from 'three-gpu-pathtracer';
 
@@ -109,58 +109,90 @@ export function renderCamera(viewer, aspect) {
   return cam;
 }
 
+// What the path tracer may use on this device. Phones and tablets have little GPU memory and a GPU watchdog that
+// kills the app when one draw call runs too long: smaller pictures and textures, fewer bounces and small tiles
+// (each renderSample() call traces one tile) keep them alive. Desktops get more, still in tiles short enough for
+// the Windows GPU timeout.
+export function pathTraceBudget() {
+  const mobile = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && Math.min(screen.width, screen.height) < 900);
+  return mobile
+    ? { mobile, maxSide: 960, textureSize: 1024, samples: 64, bounces: 3, tile: 192 }
+    : { mobile, maxSide: 1800, textureSize: 2048, samples: 160, bounces: 5, tile: 384 };
+}
+
+const nextFrame = () => new Promise((r) => requestAnimationFrame(() => r()));
+
 export class CatalogueRenderer {
   constructor() { this.cancelled = false; }
   cancel() { this.cancelled = true; }
 
-  // returns a canvas of width × height; onProgress(samples, total, canvas)
-  async render(viewer, { width, height, samples = 256, textureSize = 2048, onProgress, filter }) {
+  // Several pictures with ONE WebGL context (a context per picture piles up GPU memory on phones). Before
+  // picture i, prepare(i) poses the garment; the scene is rebuilt from the live view each time.
+  // Returns the canvases, null when cancelled; throws when the GPU context is lost.
+  // onProgress(i, samples, total, canvas)
+  async renderSeries(viewer, count, { width, height, samples = 160, textureSize = 2048, bounces = 5, tile = 384, prepare, onProgress, filter }) {
     const canvas = document.createElement('canvas');
     canvas.width = width; canvas.height = height;
+    let lost = false;
+    canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); lost = true; });
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, preserveDrawingBuffer: true, powerPreference: 'high-performance' });
     renderer.setPixelRatio(1);
     renderer.setSize(width, height, false);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = viewer.renderer.toneMapping;
     renderer.toneMappingExposure = viewer.renderer.toneMappingExposure;
-    const { scene, dispose } = buildRenderScene(viewer);
-    if (filter) scene.traverse((o) => { if (o.isMesh) o.visible = filter(o); });
-    const camera = renderCamera(viewer, width / height);
     const pt = new WebGLPathTracer(renderer);
     pt.textureSize.set(textureSize, textureSize);
-    pt.bounces = 6;
+    pt.bounces = bounces;
     pt.filterGlossyFactor = 0.5;
     pt.renderDelay = 0; pt.minSamples = 1; pt.fadeDuration = 0;
     pt.rasterizeScene = false;
     pt.dynamicLowRes = false;
     pt.renderScale = 1;
-    // tiles keep each GPU call short (avoids driver timeouts on big renders)
-    const tiles = Math.max(1, Math.ceil(Math.max(width, height) / 1024));
+    const tiles = Math.max(1, Math.ceil(Math.max(width, height) / tile));
     pt.tiles.set(tiles, tiles);
-    await new Promise((r) => setTimeout(r, 30));
-    pt.setScene(scene, camera);
-    let last = 0;
+    const out = [];
+    let built = null;
+    const check = () => { if (lost || renderer.getContext().isContextLost()) throw new Error('GPU context lost'); };
     try {
-      while (pt.samples < samples && !this.cancelled) {
-        pt.renderSample();
-        const now = performance.now();
-        if (now - last > 120) {
-          last = now;
-          onProgress?.(pt.samples, samples, canvas);
-          await new Promise((r) => requestAnimationFrame(r));
+      for (let i = 0; i < count; i++) {
+        if (this.cancelled) return null;
+        prepare?.(i);
+        built?.dispose();
+        built = buildRenderScene(viewer);
+        if (filter) built.scene.traverse((o) => { if (o.isMesh) o.visible = filter(o); });
+        await nextFrame();
+        check();
+        pt.setScene(built.scene, renderCamera(viewer, width / height));
+        let last = 0;
+        while (pt.samples < samples && !this.cancelled) {
+          check();
+          pt.renderSample();
+          const now = performance.now();
+          // hand the GPU and the page back often: long uninterrupted GPU work is what crashes phones
+          if (now - last > 60) { last = now; onProgress?.(i, pt.samples, samples, canvas); await nextFrame(); }
         }
+        if (this.cancelled) return null;
+        check();
+        onProgress?.(i, Math.min(samples, pt.samples), samples, canvas);
+        // copy out before the next picture (and before the context goes away)
+        const c = document.createElement('canvas');
+        c.width = width; c.height = height;
+        c.getContext('2d').drawImage(canvas, 0, 0);
+        out.push(c);
       }
-      onProgress?.(Math.min(samples, pt.samples), samples, canvas);
-      // copy out before disposing the context
-      const outCanvas = document.createElement('canvas');
-      outCanvas.width = width; outCanvas.height = height;
-      outCanvas.getContext('2d').drawImage(canvas, 0, 0);
-      return this.cancelled ? null : outCanvas;
+      return out;
     } finally {
       pt.dispose();
-      dispose();
+      built?.dispose();
       renderer.dispose();
       renderer.forceContextLoss();
     }
+  }
+
+  // one picture with the current view; onProgress(samples, total, canvas)
+  async render(viewer, { onProgress, ...o }) {
+    const r = await this.renderSeries(viewer, 1, { ...o, onProgress: onProgress && ((i, s, tot, c) => onProgress(s, tot, c)) });
+    return r ? r[0] : null;
   }
 }

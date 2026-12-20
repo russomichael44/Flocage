@@ -14,7 +14,7 @@ Téléchargements : voir l'onglet **Releases** (installateur Windows `.exe`, ver
 - **Visuels** : images (PNG, JPG, WebP, SVG), textes (18 polices libres), formes, calques, recadrage, rognage, recoloration, dégradés.
 - **Outils** : demi-teinte DTF (5 styles, 5 formes de points), vectorisation, agrandissement ×2 à ×4.
 - **Scène** : couleur de fond, 15 lumières projetées (fenêtre, stores, feuillage…), lumière principale, cintre.
-- **Exports** (menu Exporter, 3 choix) : **vidéo 360°** MP4 du vêtement qui tourne ; **PDF photos** où l'on choisit les faces (devant, dos, côtés, 3/4), en rendu standard ou photoréaliste ; **maquette Illustrator** (SVG à l'échelle 1:1 : patron en repères, chaque flocage en vectoriel dans un groupe nommé, cotes, vues 3D). Le logo PANO sign'service signe l'appli, le PDF et la vidéo. Les projets `.flocage` s'exportent depuis « Mes projets ».
+- **Exports** (menu Exporter, 3 choix) : **vidéo 360°** MP4 du vêtement qui tourne ; **PDF photos** où l'on choisit les faces (devant, dos, côtés, 3/4), de 1 à 6 photos par page, en rendu standard ou photoréaliste (allégé automatiquement sur téléphone) ; **maquette Illustrator** (SVG à l'échelle 1:1 : patron en repères, chaque flocage en vectoriel dans un groupe nommé, cotes, vues 3D). Le logo PANO sign'service signe l'appli, le PDF et la vidéo. Les projets `.flocage` s'exportent depuis « Mes projets ».
 
 ## Développement
 ```bash

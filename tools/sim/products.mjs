@@ -251,7 +251,7 @@ export function toteInside(p) {
 
 // ------------------------------------------------------------------------------------------------ cap
 export const CAP = {
-  a: 8.7, b: 9.9, c: 10.6, pw: 2.7, back: 1.3, brimDepth: 7.2, brimHalf: 60, archW: 3.9, archH: 5.6, strapH: 2.2,
+  a: 8.7, b: 9.9, c: 10.6, pw: 2.7, back: 1.3, brimDepth: 7.2, brimHalf: 60, archW: 3.2, archH: 4.9, strapH: 2.4,
 };
 
 // head form: horizontal cross-sections are ellipses that shrink toward the top and slide back
