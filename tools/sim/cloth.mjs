@@ -208,6 +208,8 @@ export function simulate(asm, sdf, opts = {}) {
             x[b] -= dx * corr; x[b + 1] -= dy * corr; x[b + 2] -= dz * corr;
           }
         }
+        // extra garment-specific constraints (e.g. a pressed collar stays folded down)
+        if (opts.constrain) opts.constrain(x);
         if (pinned) for (let i = 0; i < N; i++) if (pinned[i]) {
           const i3 = i * 3;
           x[i3] = prev[i3] = pinPos[i3]; x[i3 + 1] = prev[i3 + 1] = pinPos[i3 + 1]; x[i3 + 2] = prev[i3 + 2] = pinPos[i3 + 2];

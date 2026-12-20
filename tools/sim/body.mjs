@@ -220,6 +220,21 @@ export function mannequinInside(bodyName, pose = {}) {
         const f = Math.pow(ax / a, n) + Math.pow(Math.abs(z - c) / b, n);
         if (f <= 1) return true;
       }
+      // optional square shoulders: fill the trapezius from the base of the neck to the shoulder joint so the
+      // top of the shoulder follows a straight slope (shirts and polos hang from a defined shoulder line)
+      if (pose.trap && ax > B.neckHalf - 1 && ax < B.shoulderJoint[0] + 4) {
+        const J = B.shoulderJoint[0];
+        const yt = top - 0.36 * Math.max(0, ax - B.neckHalf); // straight shoulder slope up to the shoulder point
+        const t = yt - y; // depth below the top of the shoulder
+        // the end of the shoulder rounds off into the arm
+        const e = Math.max(0, ax - J) / 4;
+        if (t >= 4.2 * e * e && t < 9) {
+          const k = Math.min(1, Math.max(0, (ax - B.neckHalf) / (J - B.neckHalf)));
+          const D = 7.2 - 1.6 * k; // half depth (front to back), thinner toward the shoulder point
+          const hd = D * Math.sqrt(Math.max(0, 1 - ((9 - t) / 9) ** 2 * 0.92));
+          if (Math.abs(z - c) < hd) return true;
+        }
+      }
     }
     // neck
     if (y > B.hps - 6 && y < neckTop) {
@@ -234,7 +249,7 @@ export function mannequinInside(bodyName, pose = {}) {
       const jx = arm.J;
       // deltoid
       const dd = Math.hypot(x - jx[0] * 1.0, y - (jx[1] + 0.3), (z - jx[2]) * 1.08);
-      if (dd < B.deltoid * armScale) return true;
+      if (dd < B.deltoid * armScale * (pose.trap ? 0.8 : 1)) return true;
       const u = distSegment(p, arm.J, arm.E);
       if (u.d < (B.arm.r0 + (B.arm.r1 - B.arm.r0) * u.t) * armScale) return true;
       if (arm.foreLen > 0) {

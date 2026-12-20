@@ -1,5 +1,5 @@
 // Builds every garment model: node tools/sim/build-all.mjs [id ...] [--h=0.9] [--fast]
-import { SIZES, buildTop, placeTop } from './patterns.mjs';
+import { SIZES, buildTop, placeTop, collarCoords } from './patterns.mjs';
 import { BODIES, buildSDF, mannequinInside, hangerCurve, hangerInside, unionInside, slabInside } from './body.mjs';
 import { assemble, simulate } from './cloth.mjs';
 import { weldGroups, snapWelds, smoothCopy, vertexNormals, bakeAO, freeEdges, writeGarment } from './export.mjs';
@@ -25,10 +25,10 @@ const POSES = {
 
 // the catalogue: id, kind (pattern family), name (fr/en), cut, size key, pose, default material
 export const GARMENTS = [
-  { id: 'tee', kind: 'top', size: 'tee', pose: ['body', 'male'], name: { fr: 'T-shirt manches courtes', en: 'Short sleeve T-shirt' }, cut: { fr: 'Jersey coton, col rond', en: 'Cotton jersey, crew neck' }, family: 'tee', material: 'cotton' },
-  { id: 'longsleeve', kind: 'top', size: 'longSleeve', pose: ['body', 'male', { armAngle: 62 }], name: { fr: 'T-shirt manches longues', en: 'Long sleeve T-shirt' }, cut: { fr: 'Jersey coton, poignets côtelés', en: 'Cotton jersey, rib cuffs' }, family: 'longsleeve', material: 'cotton' },
-  { id: 'polo-longsleeve', kind: 'top', size: 'poloLong', pose: ['body', 'male', { armAngle: 62, neckR: 6.7 }], name: { fr: 'Polo manches longues', en: 'Long sleeve polo' }, cut: { fr: 'Piqué, col et patte boutonnée', en: 'Piqué, collar and button placket' }, family: 'polo', material: 'pique' },
-  { id: 'polo', kind: 'top', size: 'polo', pose: ['body', 'male', { armAngle: 54, neckR: 6.7 }], name: { fr: 'Polo manches courtes', en: 'Short sleeve polo' }, cut: { fr: 'Piqué, col et patte boutonnée', en: 'Piqué, collar and button placket' }, family: 'polo', material: 'pique' },
+  { id: 'tee', kind: 'top', size: 'tee', pose: ['body', 'male', { trap: true }], name: { fr: 'T-shirt manches courtes', en: 'Short sleeve T-shirt' }, cut: { fr: 'Jersey coton, col rond', en: 'Cotton jersey, crew neck' }, family: 'tee', material: 'cotton' },
+  { id: 'longsleeve', kind: 'top', size: 'longSleeve', pose: ['body', 'male', { armAngle: 62, trap: true }], name: { fr: 'T-shirt manches longues', en: 'Long sleeve T-shirt' }, cut: { fr: 'Jersey coton, poignets côtelés', en: 'Cotton jersey, rib cuffs' }, family: 'longsleeve', material: 'cotton' },
+  { id: 'polo-longsleeve', kind: 'top', size: 'poloLong', pose: ['body', 'male', { armAngle: 62, neckR: 6.7, trap: true }], name: { fr: 'Polo manches longues', en: 'Long sleeve polo' }, cut: { fr: 'Piqué, col et patte boutonnée', en: 'Piqué, collar and button placket' }, family: 'polo', material: 'pique' },
+  { id: 'polo', kind: 'top', size: 'polo', pose: ['body', 'male', { armAngle: 54, neckR: 6.7, trap: true }], name: { fr: 'Polo manches courtes', en: 'Short sleeve polo' }, cut: { fr: 'Piqué, col et patte boutonnée', en: 'Piqué, collar and button placket' }, family: 'polo', material: 'pique' },
   { id: 'puffer-vest', kind: 'vest', pose: ['body', 'male', { armAngle: 66, neckR: 7.0, torsoDepth: 15, fill: 0.14 }], name: { fr: 'Doudoune sans manches', en: 'Puffer vest' }, cut: { fr: 'Nylon matelassé, col montant zippé', en: 'Quilted nylon, zipped stand collar' }, family: 'vest', material: 'nylon' },
   { id: 'tote', kind: 'tote', name: { fr: 'Tote bag', en: 'Tote bag' }, cut: { fr: 'Toile de coton 38 × 42 cm', en: 'Cotton canvas 38 × 42 cm' }, family: 'bag', material: 'canvas' },
   { id: 'cap', kind: 'cap', name: { fr: 'Casquette', en: 'Cap' }, cut: { fr: '6 panneaux, visière incurvée', en: '6 panels, curved brim' }, family: 'cap', material: 'twill' },
@@ -185,7 +185,7 @@ export async function buildGarment(def, hOverride) {
   } else if (def.kind === 'cap') {
     inside = capDome(p).inside; box = [[-14, -11, -14], [14, 14, 22]]; voxel = 0.25; smoothCm = 0.5;
   } else {
-    inside = mannequinInside(bodyName, { armAngle: pose.armAngle, armCut: pose.armCut, neckR: pose.neckR, fill: pose.fill });
+    inside = mannequinInside(bodyName, { armAngle: pose.armAngle, armCut: pose.armCut, neckR: pose.neckR, fill: pose.fill, trap: pose.trap });
     box = [[-70, -45, -30], [70, 100, 30]];
   }
   let hanger = null;
@@ -223,8 +223,32 @@ export async function buildGarment(def, hOverride) {
     pinned = new Uint8Array(asm.N);
     for (let i = 0; i < asm.N; i++) if (asm.pieceOf[i] === bi) pinned[i] = 1;
   }
+  // polo collar: the fall is pressed folded down over the stand. Keep it below its fold line so that it does
+  // not turn up when the garment settles under gravity (its outer edge catches on the shoulders)
+  let constrain = null;
+  if (p && p.placket) {
+    const si = g.pieces.findIndex((q) => q.id === 'collarStand'), fi = g.pieces.findIndex((q) => q.id === 'collar');
+    const st = g.pieces[si], fa = g.pieces[fi];
+    const foldV = [];
+    for (let i = 0; i < asm.N; i++) if (asm.pieceOf[i] === si && Math.abs(asm.all2d[i][1] - p.collar.stand) < 1e-3) foldV.push([asm.all2d[i][0] / st.ringLen, i]);
+    const fv = [], fj = [], fd = [];
+    if (foldV.length) for (let i = 0; i < asm.N; i++) {
+      if (asm.pieceOf[i] !== fi) continue;
+      const { u, d } = collarCoords(fa, asm.all2d[i][0], asm.all2d[i][1]);
+      if (d < 0.8) continue;
+      let best = foldV[0][1], bd = Infinity;
+      for (const [uu, j] of foldV) { const e = Math.abs(uu - u); if (e < bd) { bd = e; best = j; } }
+      fv.push(i); fj.push(best); fd.push(d);
+    }
+    constrain = (x) => {
+      for (let k = 0; k < fv.length; k++) {
+        const i3 = fv[k] * 3, lim = x[fj[k] * 3 + 1] - 0.5 * fd[k];
+        if (x[i3 + 1] > lim) x[i3 + 1] = lim;
+      }
+    };
+  }
   simulate(asm, sdf, {
-    h, phases, thickness: def.kind === 'cap' ? 0.2 : 0.28, substeps: 12, pinned,
+    h, phases, thickness: def.kind === 'cap' ? 0.2 : 0.28, substeps: 12, pinned, constrain,
     stiffen: (k, a) => {
       for (let i = 0; i < a.N; i++) {
         const pc = g.pieces[a.pieceOf[i]];
@@ -237,6 +261,7 @@ export async function buildGarment(def, hOverride) {
         else if ((pc.id === 'front' || pc.id === 'back' || pc.id.startsWith('side')) && y < 2.6 && !p.waistband) k[i] = 3.5;
         else if (pc.id.startsWith('sleeve') && y < 2.6 && !p.cuff) k[i] = 3.5;
         if (pc.id === 'collarStand') k[i] = 8;
+        if (pc.id === 'collar') k[i] = 5; // knitted polo collars are firm: the fall lies flat instead of crumpling
       }
     },
     log: (m) => console.log(`[${def.id}] ${m}`),
