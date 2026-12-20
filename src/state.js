@@ -2,7 +2,7 @@
 export const DEFAULT_PROJECT = () => ({
   version: 1,
   name: '',
-  garmentId: 'tee-flat',
+  garmentId: 'tee',
   fabric: { mode: 'solid', color: '#2f6b4f', stops: [{ pos: 0, color: '#2f6b4f' }, { pos: 1, color: '#e9efe9' }], trims: false, trimColor: '#1d1d1f' },
   appearance: { material: 'cotton', ao: true, wrinklesOn: true, wrinkles: 0.5, texture: 0.5, knit: 3, brightness: 1, contrast: 1 },
   scene: { bg: '#f4f3f0', gobo: 'leaves', invert: false, bgBright: 1, bgContrast: 1, lightAngle: -30, lightHeight: 40, lightIntensity: 1, ambient: 1, shadow: 0.55, hanger: true, hangerColor: '#f1f1ef', fov: 30 },

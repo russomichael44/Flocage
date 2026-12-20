@@ -1,197 +1,100 @@
 [
  {
-  "id": "tee-flat",
+  "id": "tee",
   "name": {
-   "fr": "T-shirt à plat",
-   "en": "T-shirt Flat"
+   "fr": "T-shirt manches courtes",
+   "en": "Short sleeve T-shirt"
   },
   "cut": {
-   "fr": "Homme col rond",
-   "en": "Men's crew neck"
+   "fr": "Jersey coton, col rond",
+   "en": "Cotton jersey, crew neck"
   },
   "family": "tee",
-  "pose": "flat"
+  "kind": "top",
+  "material": "cotton"
  },
  {
-  "id": "tee-body",
+  "id": "longsleeve",
   "name": {
-   "fr": "T-shirt porté",
-   "en": "T-shirt On body"
+   "fr": "T-shirt manches longues",
+   "en": "Long sleeve T-shirt"
   },
   "cut": {
-   "fr": "Homme col rond",
-   "en": "Men's crew neck"
-  },
-  "family": "tee",
-  "pose": "body"
- },
- {
-  "id": "tee-women-flat",
-  "name": {
-   "fr": "T-shirt à plat",
-   "en": "T-shirt Flat"
-  },
-  "cut": {
-   "fr": "Femme col rond",
-   "en": "Women's crew neck"
-  },
-  "family": "tee",
-  "pose": "flat"
- },
- {
-  "id": "tee-women-body",
-  "name": {
-   "fr": "T-shirt porté",
-   "en": "T-shirt On body"
-  },
-  "cut": {
-   "fr": "Femme col rond",
-   "en": "Women's crew neck"
-  },
-  "family": "tee",
-  "pose": "body"
- },
- {
-  "id": "tee-oversize-flat",
-  "name": {
-   "fr": "T-shirt à plat",
-   "en": "T-shirt Flat"
-  },
-  "cut": {
-   "fr": "Oversize col rond",
-   "en": "Oversize crew neck"
-  },
-  "family": "tee",
-  "pose": "flat"
- },
- {
-  "id": "tee-oversize-body",
-  "name": {
-   "fr": "T-shirt porté",
-   "en": "T-shirt On body"
-  },
-  "cut": {
-   "fr": "Oversize col rond",
-   "en": "Oversize crew neck"
-  },
-  "family": "tee",
-  "pose": "body"
- },
- {
-  "id": "tee-vneck-flat",
-  "name": {
-   "fr": "T-shirt à plat",
-   "en": "T-shirt Flat"
-  },
-  "cut": {
-   "fr": "Homme col V",
-   "en": "Men's V-neck"
-  },
-  "family": "tee",
-  "pose": "flat"
- },
- {
-  "id": "tee-vneck-body",
-  "name": {
-   "fr": "T-shirt porté",
-   "en": "T-shirt On body"
-  },
-  "cut": {
-   "fr": "Homme col V",
-   "en": "Men's V-neck"
-  },
-  "family": "tee",
-  "pose": "body"
- },
- {
-  "id": "longsleeve-flat",
-  "name": {
-   "fr": "Manches longues à plat",
-   "en": "Long sleeve Flat"
-  },
-  "cut": {
-   "fr": "Homme col rond",
-   "en": "Men's crew neck"
+   "fr": "Jersey coton, poignets côtelés",
+   "en": "Cotton jersey, rib cuffs"
   },
   "family": "longsleeve",
-  "pose": "flat"
+  "kind": "top",
+  "material": "cotton"
  },
  {
-  "id": "longsleeve-body",
+  "id": "polo-longsleeve",
   "name": {
-   "fr": "Manches longues porté",
-   "en": "Long sleeve On body"
+   "fr": "Polo manches longues",
+   "en": "Long sleeve polo"
   },
   "cut": {
-   "fr": "Homme col rond",
-   "en": "Men's crew neck"
+   "fr": "Piqué, col et patte boutonnée",
+   "en": "Piqué, collar and button placket"
   },
-  "family": "longsleeve",
-  "pose": "body"
+  "family": "polo",
+  "kind": "top",
+  "material": "pique"
  },
  {
-  "id": "longsleeve-relaxed-body",
+  "id": "polo",
   "name": {
-   "fr": "Manches longues ample porté",
-   "en": "Relaxed long sleeve On body"
+   "fr": "Polo manches courtes",
+   "en": "Short sleeve polo"
   },
   "cut": {
-   "fr": "Coupe ample",
-   "en": "Relaxed fit"
+   "fr": "Piqué, col et patte boutonnée",
+   "en": "Piqué, collar and button placket"
   },
-  "family": "longsleeve",
-  "pose": "body"
+  "family": "polo",
+  "kind": "top",
+  "material": "pique"
  },
  {
-  "id": "jersey-body",
+  "id": "puffer-vest",
   "name": {
-   "fr": "Maillot sport porté",
-   "en": "Sport jersey On body"
+   "fr": "Doudoune sans manches",
+   "en": "Puffer vest"
   },
   "cut": {
-   "fr": "Côtés en maille filet",
-   "en": "Mesh side panels"
+   "fr": "Nylon matelassé, col montant zippé",
+   "en": "Quilted nylon, zipped stand collar"
   },
-  "family": "jersey",
-  "pose": "body"
+  "family": "vest",
+  "kind": "vest",
+  "material": "nylon"
  },
  {
-  "id": "jersey-down-body",
+  "id": "tote",
   "name": {
-   "fr": "Maillot sport bras baissés",
-   "en": "Sport jersey Arms down"
+   "fr": "Tote bag",
+   "en": "Tote bag"
   },
   "cut": {
-   "fr": "Côtés en maille filet",
-   "en": "Mesh side panels"
+   "fr": "Toile de coton 38 × 42 cm",
+   "en": "Cotton canvas 38 × 42 cm"
   },
-  "family": "jersey",
-  "pose": "body"
+  "family": "bag",
+  "kind": "tote",
+  "material": "canvas"
  },
  {
-  "id": "sweat-body",
+  "id": "cap",
   "name": {
-   "fr": "Sweat col rond porté",
-   "en": "Crewneck sweatshirt On body"
+   "fr": "Casquette",
+   "en": "Cap"
   },
   "cut": {
-   "fr": "Molleton",
-   "en": "Fleece"
+   "fr": "6 panneaux, visière incurvée",
+   "en": "6 panels, curved brim"
   },
-  "family": "sweat",
-  "pose": "body"
- },
- {
-  "id": "sweat-flat",
-  "name": {
-   "fr": "Sweat col rond à plat",
-   "en": "Crewneck sweatshirt Flat"
-  },
-  "cut": {
-   "fr": "Molleton",
-   "en": "Fleece"
-  },
-  "family": "sweat",
-  "pose": "flat"
+  "family": "cap",
+  "kind": "cap",
+  "material": "twill"
  }
 ]

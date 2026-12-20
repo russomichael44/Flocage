@@ -93,7 +93,9 @@ function drawConstruction(ctx, L, g, pi, base, inside) {
   piecePath(ctx, L, pi, pc.outline);
   ctx.clip();
   ctx.lineCap = 'round';
+  const kind = g.meta.kind;
   for (const sg of pc.segments) {
+    if (sg.sewn && sg.flag === 'fold') continue; // a folded edge (collar fall) has no seam
     if (sg.sewn) {
       // seam valley: soft shade along the sewn edge
       ctx.strokeStyle = shadow;
@@ -109,7 +111,7 @@ function drawConstruction(ctx, L, g, pi, base, inside) {
         strokePoly(ctx, L, pi, offsetPolyline(sg.pts, 0.95));
         ctx.setLineDash([]);
       }
-    } else if (pc.material !== 'rib' && (sg.name === 'hem')) {
+    } else if (pc.material !== 'rib' && sg.name === 'hem' && kind !== 'vest') {
       // twin needle hem
       ctx.strokeStyle = thread; ctx.lineWidth = Math.max(1, 0.05 * s);
       ctx.setLineDash([0.28 * s, 0.14 * s]);
@@ -123,7 +125,70 @@ function drawConstruction(ctx, L, g, pi, base, inside) {
       ctx.filter = 'none';
     }
   }
+  if (pc.deco) drawDeco(ctx, L, pi, pc.deco, base, inside);
   ctx.restore();
+}
+
+// construction details stored with the pattern: topstitching, quilting, bindings, buttonholes, eyelets
+function drawDeco(ctx, L, pi, deco, base, inside) {
+  const s = L.scale;
+  const lum = luminance(base);
+  const dark = lum > 0.5;
+  const thread = (a) => (dark ? `rgba(0,0,0,${a})` : `rgba(255,255,255,${a * 0.6})`);
+  const k = inside ? 0.7 : 1;
+  const soft = (style, w, blur, pts) => {
+    ctx.strokeStyle = style; ctx.lineWidth = w * s;
+    ctx.filter = `blur(${Math.max(1, blur * s)}px)`;
+    strokePoly(ctx, L, pi, pts);
+    ctx.filter = 'none';
+  };
+  const stitches = (pts, a, width = 0.055) => {
+    // the needle holes pucker the cloth a little: a faint groove under the thread
+    soft(`rgba(0,0,0,${0.07 * k})`, 0.2, 0.08, pts);
+    ctx.strokeStyle = thread(a * k); ctx.lineWidth = Math.max(1, width * s);
+    ctx.setLineDash([0.3 * s, 0.13 * s]);
+    strokePoly(ctx, L, pi, pts);
+    ctx.setLineDash([]);
+  };
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  for (const d of deco) {
+    if (d.pts && d.pts.length < 2) continue;
+    if (d.t === 'stitch') {
+      const pts = d.clipTop != null ? d.pts.filter((q) => q[1] <= d.clipTop) : d.pts;
+      if (pts.length > 1) stitches(pts, d.soft ? 0.16 : 0.26);
+    } else if (d.t === 'quilt') {
+      // stitched-through channel: a deep valley with the thread at the bottom
+      soft(`rgba(0,0,0,${0.3 * k})`, 1.1, 0.45, d.pts);
+      soft(`rgba(0,0,0,${0.18 * k})`, 0.35, 0.12, d.pts);
+      stitches(d.pts, 0.22, 0.05);
+    } else if (d.t === 'binding') {
+      // folded binding over the raw edge, with its stitch line
+      soft(`rgba(0,0,0,${0.12 * k})`, 1.7, 0.1, d.pts);
+      soft(`rgba(0,0,0,${0.16 * k})`, 0.25, 0.12, offsetPolyline(d.pts, 0.85));
+      stitches(offsetPolyline(d.pts, 0.55), 0.24);
+    } else if (d.t === 'edge') {
+      soft(`rgba(0,0,0,${0.2 * k})`, 0.14, 0.06, d.pts);
+    } else if (d.t === 'fold') {
+      soft(`rgba(0,0,0,${0.1 * k})`, 0.35, 0.25, d.pts);
+    } else if (d.t === 'shadow') {
+      soft(`rgba(0,0,0,${0.24 * k})`, 0.45, 0.3, d.pts);
+    } else if (d.t === 'buttonhole') {
+      // satin-stitched slot along the placket
+      const [X, Y] = toAtlas(L, pi, d.x, d.y);
+      const w = 0.34 * s, l = d.l * s;
+      ctx.fillStyle = thread(0.28 * k);
+      ctx.beginPath(); ctx.roundRect(X - w / 2, Y - l / 2, w, l, w / 2); ctx.fill();
+      ctx.strokeStyle = `rgba(0,0,0,${0.45 * k})`; ctx.lineWidth = Math.max(1, 0.05 * s);
+      ctx.beginPath(); ctx.moveTo(X, Y - l / 2 + w * 0.6); ctx.lineTo(X, Y + l / 2 - w * 0.6); ctx.stroke();
+    } else if (d.t === 'eyelet') {
+      const [X, Y] = toAtlas(L, pi, d.x, d.y);
+      const r = d.r * s;
+      ctx.fillStyle = thread(0.32 * k);
+      ctx.beginPath(); ctx.arc(X, Y, r * 1.55, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = `rgba(0,0,0,${0.62 * k})`;
+      ctx.beginPath(); ctx.arc(X, Y, r * 0.75, 0, Math.PI * 2); ctx.fill();
+    }
+  }
 }
 
 // rigid transforms between sewn pieces (pattern coordinates), for artwork that wraps over seams
@@ -158,15 +223,25 @@ export function seamTransforms(meta) {
     const th = Math.atan2(sxy, sxx), c = Math.cos(th), s = Math.sin(th);
     return { th, c, s, tx: qx - (c * px - s * py), ty: qy - (s * px + c * py) };
   };
+  // seams are curved (cap gores, armholes): pieces laid flat only meet along a short stretch, so the transform
+  // is fitted on the part of the seam next to the artwork rather than on the whole seam
+  const local = (P, Q, len) => (x, y) => {
+    let k = 0, best = Infinity;
+    for (let i = 0; i < P.length; i++) { const d = (P[i][0] - x) ** 2 + (P[i][1] - y) ** 2; if (d < best) { best = d; k = i; } }
+    const w = Math.max(2, Math.round((3 / Math.max(len, 1e-6)) * (P.length - 1))); // ±3 cm
+    const i0 = Math.max(0, k - w), i1 = Math.min(P.length, k + w + 1);
+    return fit(P.slice(i0, i1), Q.slice(i0, i1));
+  };
   const out = {};
   for (const sm of meta.seams) {
     if (sm.a.length !== 1 || sm.b.length !== 1) continue;
     const A = seg(sm.a[0]), B = seg(sm.b[0]);
     if (!A || !B) continue;
-    const P = resample(A.pts, 16), Q = resample(B.pts, 16).reverse();
-    const T = fit(P, Q), Ti = fit(Q, P);
-    (out[A.pid] ||= []).push({ to: B.pid, ...T });
-    (out[B.pid] ||= []).push({ to: A.pid, ...Ti });
+    let len = 0;
+    for (let i = 1; i < A.pts.length; i++) len += Math.hypot(A.pts[i][0] - A.pts[i - 1][0], A.pts[i][1] - A.pts[i - 1][1]);
+    const P = resample(A.pts, 64), Q = resample(B.pts, 64).reverse();
+    (out[A.pid] ||= []).push({ to: B.pid, at: local(P, Q, len) });
+    (out[B.pid] ||= []).push({ to: A.pid, at: local(Q, P, len) });
   }
   wrapCache.set(meta, out);
   return out;
@@ -196,7 +271,7 @@ export function layerInstances(meta, layers) {
     if (!pc) continue;
     const cx = (pc.bbox[0] + pc.bbox[2]) / 2 + l.x, cy = pc.bbox[3] - l.y;
     out.push({ l, piece: pc.id, side: l.side || 'outside', cx, cy, rot: l.rot });
-    if (l.wrap) for (const t of T[pc.id] || []) out.push({ l, piece: t.to, side: l.side || 'outside', cx: t.c * cx - t.s * cy + t.tx, cy: t.s * cx + t.c * cy + t.ty, rot: l.rot - (t.th * 180) / Math.PI, wrapped: true });
+    if (l.wrap) for (const S of T[pc.id] || []) { const t = S.at(cx, cy); out.push({ l, piece: S.to, side: l.side || 'outside', cx: t.c * cx - t.s * cy + t.tx, cy: t.s * cx + t.c * cy + t.ty, rot: l.rot - (t.th * 180) / Math.PI, wrapped: true }); }
   }
   return out;
 }
@@ -211,9 +286,10 @@ export function drawLayerOnPiece(ctx, L, g, l, ppcLimit) {
   const cy = pc.bbox[3] - l.y;
   drawLayerAt(ctx, L, pi, pc, l, cx, cy, l.rot, ppcLimit);
   if (!l.wrap) return;
-  for (const T of seamTransforms(g.meta)[pc.id] || []) {
-    const pj = pieces.findIndex((p) => p.id === T.to);
+  for (const S of seamTransforms(g.meta)[pc.id] || []) {
+    const pj = pieces.findIndex((p) => p.id === S.to);
     if (pj < 0) continue;
+    const T = S.at(cx, cy);
     const nx = T.c * cx - T.s * cy + T.tx, ny = T.s * cx + T.c * cy + T.ty;
     drawLayerAt(ctx, L, pj, pieces[pj], l, nx, ny, l.rot - (T.th * 180) / Math.PI, ppcLimit);
   }

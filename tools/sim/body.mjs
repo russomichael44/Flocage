@@ -207,7 +207,12 @@ export function mannequinInside(bodyName, pose = {}) {
     const z = z0 / zs;
     // torso
     if (y < top + 1) {
-      const [a, b, c] = interpKeys(B.torso, y);
+      let [a, b, c] = interpKeys(B.torso, y);
+      if (pose.fill) {
+        // layered clothing under an outer garment: a fuller waist and hips
+        const w = Math.max(0, Math.min(1, (B.hps - 14 - y) / 12));
+        a *= 1 + pose.fill * w; b *= 1 + pose.fill * 0.8 * w;
+      }
       const ax = Math.abs(x);
       const ytop = top - B.shoulderSlope * Math.max(0, ax - B.neckHalf) - 0.03 * Math.max(0, ax - 14) ** 2;
       if (y <= ytop) {
@@ -219,7 +224,9 @@ export function mannequinInside(bodyName, pose = {}) {
     // neck
     if (y > B.hps - 6 && y < neckTop) {
       const nz = (z + 1.2) / 1.05;
-      if (x * x + nz * nz < B.neckHalf * B.neckHalf) return true;
+      // optional thicker neck (collars lean against it); it widens slightly toward the base
+      const nr = pose.neckR || B.neckHalf;
+      if (x * x + nz * nz < nr * nr) return true;
     }
     // arms
     for (const arm of arms) {

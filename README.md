@@ -5,9 +5,10 @@ Logiciel de conception de vêtements imprimés, formule **Ultra** : patron de co
 Téléchargements : voir l'onglet **Releases** (installateur Windows `.exe`, version portable `.exe`, application Android `.apk`).
 
 ## Fonctions
-- **15 modèles simulés** (t-shirts homme / femme / oversize / col V, manches longues, maillots sport, sweats), à plat sur cintre ou portés. Chaque vêtement est cousu et drapé par un simulateur de tissu (`tools/sim`) à partir de vrais patrons : les coordonnées du patron servent d'UV, donc ce qui est placé sur le patron tombe exactement au bon endroit sur le vêtement.
-- **Tissu réaliste** : 9 mailles procédurales (jersey, côte, piqué, gaufré, filet…), relief normal + cavité, brillance « sheen », épaisseur et ourlets repliés, ombres des plis précalculées, coutures et surpiqûres, impressions plus lisses que la maille.
-- **Patron de couture** : règles mm / cm / pouces, aimantation, rotation, extérieur / intérieur, continuité sur les coutures.
+- **7 produits simulés** : t-shirt manches courtes, t-shirt manches longues, polo manches longues, polo manches courtes, doudoune sans manches, tote bag, casquette 6 panneaux. Chaque article est cousu et drapé par un simulateur de tissu (`tools/sim`) à partir de vrais patrons : les coordonnées du patron servent d'UV, donc ce qui est placé sur le patron tombe exactement au bon endroit sur l'article.
+- **Finitions en volume** : boutons du polo (col, patte de boutonnage), fermeture à glissière de la doudoune (ruban, dents, curseur), bouton de calotte et boucle de la casquette, surpiqûres, matelassage, biais, boutonnières, œillets.
+- **Tissu réaliste** : mailles procédurales (jersey, côte, piqué, gaufré, filet…) et tissus chaîne et trame (nylon ripstop, toile canvas, sergé twill), relief normal + cavité, brillance « sheen », épaisseur et ourlets repliés, ombres des plis précalculées, coutures et surpiqûres, impressions plus lisses que le tissu. Chaque produit démarre dans sa matière (coton, piqué, nylon, canvas, twill).
+- **Patron de couture** : règles mm / cm / pouces, aimantation, rotation, extérieur / intérieur, continuité sur les coutures (logo de casquette à cheval sur la couture avant).
 - **Visuels** : images (PNG, JPG, WebP, SVG), textes (18 polices libres), formes, calques, recadrage, rognage, recoloration, dégradés.
 - **Outils** : demi-teinte DTF (5 styles, 5 formes de points), vectorisation, agrandissement ×2 à ×4.
 - **Scène** : couleur de fond, 15 lumières projetées (fenêtre, stores, feuillage…), lumière principale, cintre.

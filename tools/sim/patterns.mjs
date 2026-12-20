@@ -6,7 +6,7 @@ const perp = (d) => [-d[1], d[0]];
 
 // ---------------------------------------------------------------------------------------------------------------
 // bodice (front / back) half outline from the hem centre to the neck centre, x ≥ 0
-function bodiceHalf(p, back) {
+export function bodiceHalf(p, back) {
   const H = [p.neckHalf, p.length];
   const T = [p.shoulderHalf, p.length - p.shoulderDrop];
   const U = [p.chestHalf, p.length - p.armDepth];
@@ -59,6 +59,99 @@ function bodicePiece(id, label, p, back) {
       { name: 'sideN', path: [left[3]] },
     ],
   };
+}
+
+// cubic split (de Casteljau) at t: returns the first part
+function splitCubic(part, t) {
+  const l = (p, q) => [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t];
+  const ab = l(part.a, part.b), bc = l(part.b, part.c), cd = l(part.c, part.d);
+  const abc = l(ab, bc), bcd = l(bc, cd), m = l(abc, bcd);
+  return [C(part.a, ab, abc, m), C(m, bcd, cd, part.d)];
+}
+
+// polo front: the neckline is interrupted by the placket opening (a notch at the centre front)
+function poloFrontPiece(p) {
+  const h = bodiceHalf(p, false);
+  const pw = p.placket.w / 2, pl = p.placket.len;
+  // neck part from the HPS to the placket edge
+  let lo = 0, hi = 1;
+  for (let i = 0; i < 50; i++) { const m = (lo + hi) / 2; const x = (h.neck.b ? C(h.neck.a, h.neck.b, h.neck.c, h.neck.d) : h.neck); const q = cubicAt(x, m); if (q[0] > pw) lo = m; else hi = m; }
+  const [neckPart] = splitCubic(h.neck, (lo + hi) / 2);
+  const top = neckPart.d; // [pw, yTop]
+  const yB = top[1] - pl;
+  const right = [h.hem, h.side, h.arm, h.shoulder, neckPart];
+  const left = mirrorPath(right);
+  return {
+    id: 'front', label: { fr: 'Devant', en: 'Front' }, material: 'main', placketTop: top[1], placketBottom: yB,
+    segments: [
+      { name: 'hem', path: [left[4], right[0]] },
+      { name: 'sideP', path: [right[1]] },
+      { name: 'armP', path: [right[2]] },
+      { name: 'shoulderP', path: [right[3]] },
+      { name: 'neckP', path: [right[4]] },
+      { name: 'notchP', path: [L(top, [pw, yB])] },
+      { name: 'notchB', path: [L([pw, yB], [-pw, yB])] },
+      { name: 'notchN', path: [L([-pw, yB], [-pw, top[1]])] },
+      { name: 'neckN', path: [left[0]] },
+      { name: 'shoulderN', path: [left[1]] },
+      { name: 'armN', path: [left[2]] },
+      { name: 'sideN', path: [left[3]] },
+    ],
+  };
+}
+const cubicAt = (c, t) => { const u = 1 - t; return [u * u * u * c.a[0] + 3 * u * u * t * c.b[0] + 3 * u * t * t * c.c[0] + t * t * t * c.d[0], u * u * u * c.a[1] + 3 * u * u * t * c.b[1] + 3 * u * t * t * c.c[1] + t * t * t * c.d[1]]; };
+
+function placketPiece(p) {
+  const pw = p.placket.w / 2, pl = p.placket.len;
+  return {
+    id: 'placket', label: { fr: 'Patte de boutonnage', en: 'Button placket' }, material: 'main',
+    segments: [
+      { name: 'bottom', path: [L([-pw, 0], [pw, 0])] },
+      { name: 'sideP', path: [L([pw, 0], [pw, pl])] },
+      { name: 'top', path: [L([pw, pl], [-pw, pl])] },
+      { name: 'sideN', path: [L([-pw, pl], [-pw, 0])] },
+    ],
+  };
+}
+
+// polo collar: a stand sewn to the neckline and a fall sewn on top of the stand, folded down over it.
+// The fall is an annular sector so that its outer edge is longer than the fold (it lies on the shoulders).
+function collarPieces(len, c) {
+  const stand = {
+    id: 'collarStand', label: { fr: 'Pied de col', en: 'Collar stand' }, material: 'rib', ringLen: len,
+    segments: [
+      { name: 'attach', path: [L([0, 0], [len, 0])] },
+      { name: 'endA', path: [L([len, 0], [len, c.stand])] },
+      { name: 'fold', path: [L([len, c.stand], [0, c.stand])] },
+      { name: 'endB', path: [L([0, c.stand], [0, 0])] },
+    ],
+  };
+  const Ri = c.fall / (c.flare - 1), Ro = Ri + c.fall;
+  const ang = len / Ri;
+  const th0 = Math.PI / 2 - ang / 2, th1 = Math.PI / 2 + ang / 2;
+  const arc = (r, a, b, n = 24) => {
+    const out = [];
+    for (let k = 0; k < n; k++) {
+      const t0 = a + ((b - a) * k) / n, t1 = a + ((b - a) * (k + 1)) / n;
+      // cubic approximation of a circular arc
+      const kk = (4 / 3) * Math.tan((t1 - t0) / 4);
+      const P0 = [r * Math.cos(t0), r * Math.sin(t0)], P3 = [r * Math.cos(t1), r * Math.sin(t1)];
+      out.push(C(P0, [P0[0] - kk * r * Math.sin(t0), P0[1] + kk * r * Math.cos(t0)], [P3[0] + kk * r * Math.sin(t1), P3[1] - kk * r * Math.cos(t1)], P3));
+    }
+    return out;
+  };
+  // the tips lean outward a little (pointed polo collar)
+  const tip = c.tip / Ro;
+  const fall = {
+    id: 'collar', label: { fr: 'Col', en: 'Collar' }, material: 'rib', Ri, Ro, th0, th1, tip,
+    segments: [
+      { name: 'outer', path: arc(Ro, th0 - tip, th1 + tip) },
+      { name: 'endA', path: [L([Ro * Math.cos(th1 + tip), Ro * Math.sin(th1 + tip)], [Ri * Math.cos(th1), Ri * Math.sin(th1)])] },
+      { name: 'inner', path: arc(Ri, th1, th0) },
+      { name: 'endB', path: [L([Ri * Math.cos(th0), Ri * Math.sin(th0)], [Ro * Math.cos(th0 - tip), Ro * Math.sin(th0 - tip)])] },
+    ],
+  };
+  return [stand, fall];
 }
 
 // split bodice (sport jersey): narrower front/back + a side panel (mesh) from the underarm to the hem
@@ -204,6 +297,12 @@ export const SIZES = {
   jersey: { length: 74, chestHalf: 20.5, hemHalf: 20.5, sidePanel: 6, armDepth: 24.5, shoulderHalf: 22.5, shoulderDrop: 4.8, neckHalf: 9,
     neckDropFront: 9.4, neckDropBack: 2.2, frontCross: 20.8, backCross: 21.6, sleeveLen: 62, bicepHalf: 16.5, sleeveHemHalf: 9.5,
     capEase: 1.0, neckRib: 1.8, ribRatio: 0.92, cuff: { len: 19, h: 5 } },
+  polo: { length: 74, chestHalf: 27, hemHalf: 27, armDepth: 25, shoulderHalf: 23.2, shoulderDrop: 4.6, neckHalf: 9.3,
+    neckDropFront: 8.0, neckDropBack: 2.2, frontCross: 21.6, backCross: 22.4, sleeveLen: 23, bicepHalf: 18.6, sleeveHemHalf: 17.2,
+    capEase: 1.0, cuff: { len: 31.6, h: 2.6 }, placket: { w: 3.2, len: 15 }, collar: { stand: 3.0, fall: 4.6, flare: 1.2, ratio: 0.97, tip: 1.4 } },
+  poloLong: { length: 74, chestHalf: 27, hemHalf: 27, armDepth: 25, shoulderHalf: 23.2, shoulderDrop: 4.6, neckHalf: 9.3,
+    neckDropFront: 8.0, neckDropBack: 2.2, frontCross: 21.6, backCross: 22.4, sleeveLen: 60, bicepHalf: 18.2, sleeveHemHalf: 11,
+    capEase: 1.0, cuff: { len: 21, h: 6 }, placket: { w: 3.2, len: 15 }, collar: { stand: 3.0, fall: 4.6, flare: 1.2, ratio: 0.97, tip: 1.4 } },
   sweat: { length: 70, chestHalf: 28.5, hemHalf: 28.5, armDepth: 26.5, shoulderHalf: 25, shoulderDrop: 4.2, neckHalf: 9.6,
     neckDropFront: 9.0, neckDropBack: 2.4, frontCross: 23.2, backCross: 24, sleeveLen: 58, bicepHalf: 20, sleeveHemHalf: 12.5,
     capEase: 1.0, neckRib: 2.8, ribRatio: 0.88, cuff: { len: 21, h: 7 }, waistband: { h: 7, ratio: 0.88 } },
@@ -214,7 +313,7 @@ export function buildTop(p, opts = {}) {
   const pieces = [];
   const seams = [];
   const split = !!p.sidePanel;
-  const front = bodicePiece('front', 'Devant', p, false);
+  const front = p.placket ? poloFrontPiece(p) : bodicePiece('front', 'Devant', p, false);
   const back = bodicePiece('back', 'Dos', p, true);
   pieces.push(front, back);
   // armhole lengths for the sleeve cap
@@ -230,10 +329,15 @@ export function buildTop(p, opts = {}) {
   const slP = sleevePiece('sleeveP', 'Manche gauche', p, target);
   const slN = sleevePiece('sleeveN', 'Manche droite', p, target);
   pieces.push(slP, slN);
-  const neckF = pathLength(front.segments.find((s) => s.name === 'neck').path);
-  const neckB = pathLength(back.segments.find((s) => s.name === 'neck').path);
-  const ribLen = (neckF + neckB) * p.ribRatio;
-  pieces.push(ribPiece('neckRib', 'Bord-côte encolure', ribLen, p.neckRib));
+  const segLenOf = (pc, n) => pathLength(pc.segments.find((s) => s.name === n).path);
+  if (p.placket) {
+    pieces.push(placketPiece(p));
+    const len = (segLenOf(front, 'neckP') + segLenOf(front, 'neckN') + segLenOf(back, 'neck') + p.placket.w) * p.collar.ratio;
+    pieces.push(...collarPieces(len, p.collar));
+  } else {
+    const ribLen = (segLenOf(front, 'neck') + segLenOf(back, 'neck')) * p.ribRatio;
+    pieces.push(ribPiece('neckRib', 'Bord-côte encolure', ribLen, p.neckRib));
+  }
 
   seams.push({ a: ['front.shoulderP'], b: ['back.shoulderN'] });
   seams.push({ a: ['front.shoulderN'], b: ['back.shoulderP'] });
@@ -255,8 +359,18 @@ export function buildTop(p, opts = {}) {
   }
   seams.push({ a: ['sleeveP.underP'], b: ['sleeveP.underN'] });
   seams.push({ a: ['sleeveN.underP'], b: ['sleeveN.underN'] });
-  seams.push({ a: ['neckRib.endA'], b: ['neckRib.endB'] });
-  seams.push({ a: ['neckRib.attach'], b: ['-back.neck', '-front.neck'], chain: true });
+  if (p.placket) {
+    seams.push({ a: ['placket.sideP'], b: ['front.notchP'] });
+    seams.push({ a: ['placket.sideN'], b: ['front.notchN'] });
+    seams.push({ a: ['placket.bottom'], b: ['front.notchB'] });
+    // the collar goes all around (top button done up): neckline + placket top, the stand closes at the placket
+    seams.push({ a: ['collarStand.attach'], b: ['-front.neckP', '-back.neck', '-front.neckN', '-placket.top'], chain: true });
+    seams.push({ a: ['collarStand.endA'], b: ['collarStand.endB'] });
+    seams.push({ a: ['collar.inner'], b: ['collarStand.fold'], fold: true });
+  } else {
+    seams.push({ a: ['neckRib.endA'], b: ['neckRib.endB'] });
+    seams.push({ a: ['neckRib.attach'], b: ['-back.neck', '-front.neck'], chain: true });
+  }
 
   if (p.cuff) {
     const cuffLen = p.cuff.len;
@@ -291,6 +405,34 @@ export function placeTop(g, pose) {
       }
       case 'sleeveP': return P.sleeve(x, y, 1);
       case 'sleeveN': return P.sleeve(x, y, -1);
+      case 'placket': {
+        const fr = g.pieces.find((pc) => pc.id === 'front');
+        const q = P.torso(x, fr.placketBottom + y, false);
+        return [q[0], q[1], q[2] + 0.25];
+      }
+      case 'collarStand': case 'collar': {
+        const st = g.pieces.find((pc) => pc.id === 'collarStand');
+        const Lc = st.ringLen;
+        const r0 = p.neckHalf + 0.4;
+        const delta = (p.placket.w / 2) / r0 * 0.6;
+        let u, d = 0, up;
+        if (pieceId === 'collarStand') { u = x / Lc; up = y; } else {
+          const fa = g.pieces.find((pc) => pc.id === 'collar');
+          const th = Math.atan2(y, x), rho = Math.hypot(x, y);
+          u = (th - fa.th0) / (fa.th1 - fa.th0);
+          d = Math.max(0, rho - fa.Ri);
+          up = p.collar.stand;
+        }
+        const phi = Math.PI / 2 - delta - u * Math.PI * 2;
+        // follow the neckline: lower and further forward at the front
+        const f = Math.sin(phi);
+        const drop = f > 0 ? p.neckDropFront * Math.pow(f, 1.5) : p.neckDropBack * Math.pow(-f, 1.5);
+        const rx = r0 + 0.3, rz = f > 0 ? r0 + 0.8 + drop * 0.3 : r0 + 0.5;
+        // the fall starts folded tight over the stand
+        const out = pieceId === 'collar' ? 0.5 + d * 0.3 : 0;
+        const yy = neckY - drop - 0.8 + up * 0.95 + (pieceId === 'collar' ? 0.2 - d * 0.92 : 0);
+        return [(rx + out) * Math.cos(phi), yy, -0.4 + (rz + out) * Math.sin(phi)];
+      }
       case 'neckRib': {
         const L = g.pieces.find((pc) => pc.id === 'neckRib').ribLen;
         return P.rib(x, y, L, neckY - 3, p.neckHalf + 0.6, p.neckHalf + 1.2, -0.5);

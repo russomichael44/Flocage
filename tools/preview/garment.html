@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 const q = new URLSearchParams(location.search);
-const id = q.get('id') || 'tee-body';
+const id = q.get('id') || 'tee';
 const W = +q.get('w') || 1200, H = +q.get('h') || 800;
 const meta = await (await fetch(`/public/garments/${id}.json`)).json();
 const buf = await (await fetch(`/public/garments/${id}.bin`)).arrayBuffer();
@@ -38,7 +38,7 @@ renderer.setScissorTest(true);
 views.forEach((v, i) => {
   const a = { front: 0, threequarter: 0.6, side: Math.PI/2, back: Math.PI }[v];
   const d = size * (+q.get("zoom") || 2.0);
-  cam.position.set(Math.sin(a)*d, cy + 10, Math.cos(a)*d); cam.lookAt(0, cy, 0);
+  const ty = q.get("cy") ? +q.get("cy") : cy; cam.position.set(Math.sin(a)*d, ty + (+q.get("el") || 10), Math.cos(a)*d); cam.lookAt(0, ty, 0);
   const w = W/views.length; renderer.setViewport(i*w, 0, w, H); renderer.setScissor(i*w, 0, w, H);
   renderer.render(scene, cam);
 });

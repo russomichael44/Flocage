@@ -4,6 +4,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { getFabricTextures, MATERIALS } from './fabric.js';
 import { backdropCanvas } from './gobos.js';
 import { makeStudioEquirect } from './env.js';
+import { Extras } from './extras.js';
 
 export class Viewer3D {
   constructor(container) {
@@ -143,6 +144,8 @@ export class Viewer3D {
         m.needsUpdate = true;
       }
     }
+    this.fabricColour = fabric.color;
+    this.extras?.setColor(fabric.color);
     // the mesh slot uses mesh texture even if the garment material is something else
     const M = MATERIALS[app.material] || MATERIALS.cotton;
     this.uniforms.fabricRough.value = M.rough;
@@ -160,6 +163,12 @@ export class Viewer3D {
     const rim = new THREE.Mesh(geom.rim, this.materials.outside);
     for (const m of [out, ins, rim]) { m.castShadow = true; m.receiveShadow = true; this.group.add(m); }
     this.garmentMeshes = [out, ins, rim];
+    // hardware (buttons, zipper, cap button, buckle) follows the surface when the wrinkles change
+    this.extras?.dispose();
+    this.extras = new Extras(geom, meta);
+    if (this.fabricColour) this.extras.setColor(this.fabricColour);
+    this.group.add(this.extras.group);
+    geom.onUpdate = () => { this.extras?.update(); this.requestRender(); };
     // hanger
     this.hanger = null;
     if (meta.hanger) {
@@ -170,6 +179,8 @@ export class Viewer3D {
     this.center = new THREE.Vector3(0, (b.min[1] + b.max[1]) / 2 + (meta.hanger ? 4 : 0), 0);
     this.size = Math.max(b.max[0] - b.min[0], b.max[1] - b.min[1] + (meta.hanger ? 14 : 0));
     this.key.target.position.copy(this.center);
+    // framing: a cap is seen slightly from above and from further away (its brim comes toward the camera)
+    this.framing = meta.kind === 'cap' ? { k: 1.5, el: 0.36 } : meta.kind === 'tote' ? { k: 1.04, el: 0.05 } : { k: 1, el: 0.04 };
     this.setView('front', false);
     this.requestRender();
   }
@@ -210,7 +221,8 @@ export class Viewer3D {
     const fit = this.size ? this.size * 0.62 / Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) : 200;
     const d = fit * Math.max(1, 0.9 / Math.max(0.5, this.camera.aspect));
     const c = this.center || new THREE.Vector3(0, 40, 0);
-    const to = new THREE.Vector3(c.x, c.y + d * 0.04, c.z + d);
+    const f = this.framing || { k: 1, el: 0.04 };
+    const to = new THREE.Vector3(c.x, c.y + d * f.k * f.el, c.z + d * f.k);
     const rotTo = -a;
     if (!animate) { this.group.rotation.y = rotTo; this.camera.position.copy(to); this.controls.target.copy(c); this.controls.update(); this.requestRender(); return; }
     const from = this.camera.position.clone(), t0 = performance.now();
@@ -282,7 +294,8 @@ export class Viewer3D {
     for (const v of views) {
       const a = { front: 0, back: Math.PI, side: Math.PI / 2, threequarter: 0.55 }[v] ?? 0;
       this.group.rotation.y = -a;
-      cam.position.set(c.x, c.y + d * 0.04, c.z + d);
+      const f = this.framing || { k: 1, el: 0.04 };
+      cam.position.set(c.x, c.y + d * f.k * f.el, c.z + d * (f.k > 1 ? 1 + (f.k - 1) * 0.5 : 1));
       cam.lookAt(c);
       cam.updateMatrixWorld();
       r.render(this.scene, cam);

@@ -95,6 +95,14 @@ export class GarmentGeometry {
     this.N = N;
     const matIndex = { main: 0, rib: 1, mesh: 2 };
     this.pieceMat = meta.pieces.map((p) => matIndex[p.material] ?? 0);
+    // per-piece thickness factor (stiffened cap brim…)
+    this.pieceThick = meta.pieces.map((p) => p.thick || 1);
+    // weld groups (vertices sewn together), for crease-aware shading across seams
+    const groups = new Map();
+    for (let i = 0; i < N; i++) { const r = g.weld[i]; let L = groups.get(r); if (!L) groups.set(r, (L = [])); L.push(i); }
+    this.weldGroups = [...groups.values()].filter((L) => L.length > 1);
+    this.rawNormal = new Float32Array(N * 3);
+    this.shadeNormal = new Float32Array(N * 3);
     // atlas uvs
     this.uv = new Float32Array(N * 2);
     for (let i = 0; i < N; i++) {
@@ -174,7 +182,8 @@ export class GarmentGeometry {
       const a = this.rimIndexOf.get(E[e]), b = this.rimIndexOf.get(E[e + 1]);
       for (let k = 0; k < K; k++) {
         const a0 = a * (K + 1) + k, a1 = a0 + 1, b0 = b * (K + 1) + k, b1 = b0 + 1;
-        idx.push(a0, b0, a1, a1, b0, b1);
+        // wound so the folded edge faces outward (from the outside surface, around the edge, to the inside)
+        idx.push(a0, a1, b0, a1, b1, b0);
       }
     }
     // material groups by piece
@@ -202,12 +211,17 @@ export class GarmentGeometry {
     const n = this.normal;
     n.fill(0);
     const idx = g.index, weld = g.weld;
+    const raw = this.rawNormal;
+    raw.fill(0);
     for (let t = 0; t < idx.length; t += 3) {
       const a = idx[t] * 3, b = idx[t + 1] * 3, c = idx[t + 2] * 3;
       const ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2];
       const vx = P[c] - P[a], vy = P[c + 1] - P[a + 1], vz = P[c + 2] - P[a + 2];
       const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
-      for (const v of [idx[t], idx[t + 1], idx[t + 2]]) { const r = weld[v] * 3; n[r] += nx; n[r + 1] += ny; n[r + 2] += nz; }
+      for (const v of [idx[t], idx[t + 1], idx[t + 2]]) {
+        const r = weld[v] * 3; n[r] += nx; n[r + 1] += ny; n[r + 2] += nz;
+        raw[v * 3] += nx; raw[v * 3 + 1] += ny; raw[v * 3 + 2] += nz;
+      }
     }
     for (let i = 0; i < N; i++) {
       const r = weld[i] * 3;
@@ -216,27 +230,49 @@ export class GarmentGeometry {
       n[r] /= l; n[r + 1] /= l; n[r + 2] /= l;
     }
     for (let i = 0; i < N; i++) { const r = weld[i] * 3; n[i * 3] = n[r]; n[i * 3 + 1] = n[r + 1]; n[i * 3 + 2] = n[r + 2]; }
+    // shading normals: sewn pieces meeting at a sharp angle (cap crown on the brim, collar fold) keep their
+    // own normal instead of a blurred average across the seam
+    const sn = this.shadeNormal;
+    sn.set(n);
+    for (let i = 0; i < N; i++) { const l = Math.hypot(raw[i * 3], raw[i * 3 + 1], raw[i * 3 + 2]) || 1; raw[i * 3] /= l; raw[i * 3 + 1] /= l; raw[i * 3 + 2] /= l; }
+    for (const G of this.weldGroups) {
+      for (const i of G) {
+        let x = 0, y = 0, z = 0;
+        for (const j of G) {
+          const d = raw[i * 3] * raw[j * 3] + raw[i * 3 + 1] * raw[j * 3 + 1] + raw[i * 3 + 2] * raw[j * 3 + 2];
+          if (d > 0.5) { x += raw[j * 3]; y += raw[j * 3 + 1]; z += raw[j * 3 + 2]; }
+        }
+        const l = Math.hypot(x, y, z) || 1;
+        sn[i * 3] = x / l; sn[i * 3 + 1] = y / l; sn[i * 3 + 2] = z / l;
+        // offsets follow the shared normal unless it is meaningless (pieces folded back to back)
+        const d = n[i * 3] * sn[i * 3] + n[i * 3 + 1] * sn[i * 3 + 1] + n[i * 3 + 2] * sn[i * 3 + 2];
+        if (d < 0.6) { n[i * 3] = sn[i * 3]; n[i * 3 + 1] = sn[i * 3 + 1]; n[i * 3 + 2] = sn[i * 3 + 2]; }
+      }
+    }
     const t = (thickness ?? g.meta.thickness ?? 0.16) / 2;
+    const pk = this.pieceThick, pieceOf = g.piece;
     const po = this.outside.attributes.position.array, no = this.outside.attributes.normal.array;
     const pi = this.inside.attributes.position.array, ni = this.inside.attributes.normal.array;
     const hd = g.hemDist;
     this.half = new Float32Array(N);
     for (let i = 0; i < N; i++) {
       // hems are folded double: thicker near free edges
-      const hem = hd[i] < 2.6 ? 1 + 0.9 * (1 - Math.pow(hd[i] / 2.6, 3)) : 1;
-      const h = t * hem;
+      const kp = pk[pieceOf[i]];
+      const hem = hd[i] < 2.6 ? 1 + (0.9 / kp) * (1 - Math.pow(hd[i] / 2.6, 3)) : 1;
+      const h = t * hem * kp;
       this.half[i] = h;
       for (let c = 0; c < 3; c++) {
         po[i * 3 + c] = P[i * 3 + c] + n[i * 3 + c] * h;
-        no[i * 3 + c] = n[i * 3 + c];
+        no[i * 3 + c] = sn[i * 3 + c];
         pi[i * 3 + c] = P[i * 3 + c] - n[i * 3 + c] * h;
-        ni[i * 3 + c] = -n[i * 3 + c];
+        ni[i * 3 + c] = -sn[i * 3 + c];
       }
     }
     this.outside.attributes.position.needsUpdate = true; this.outside.attributes.normal.needsUpdate = true;
     this.inside.attributes.position.needsUpdate = true; this.inside.attributes.normal.needsUpdate = true;
     this.outside.computeBoundingSphere(); this.inside.computeBoundingSphere();
     this.updateRim();
+    this.onUpdate?.();
   }
 
   updateRim() {

@@ -64,6 +64,8 @@ export function buildRenderScene(viewer) {
       add(o, o.material.clone());
     });
   }
+  // hardware: buttons, zipper, cap button, buckle
+  if (viewer.extras) for (const o of viewer.extras.meshes) add(o, o.material.clone());
   // backdrop: diffuse (receives the garment shadow) + emissive (the light pattern painted on it)
   const bt = viewer.backdropTex;
   const bmat = new THREE.MeshStandardMaterial({ color: 0xffffff, map: bt, roughness: 1, metalness: 0, emissive: 0xffffff, emissiveMap: bt, emissiveIntensity: 0.55 });

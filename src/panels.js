@@ -403,7 +403,7 @@ export class Panels {
     const el = this.secs.appearance;
     const a = store.project.appearance;
     const grid = h('div.mat-grid');
-    for (const k of ['cotton', 'blend', 'interlock', 'sport', 'pique', 'rib', 'waffle', 'fleece', 'mesh']) {
+    for (const k of ['cotton', 'blend', 'interlock', 'sport', 'pique', 'rib', 'waffle', 'fleece', 'mesh', 'nylon', 'canvas', 'twill']) {
       const b = h('button.mat' + (a.material === k ? '.on' : ''), {}, swatch(k, '#cfd3d6', 120), h('span', {}, t('mats.' + k)));
       b.addEventListener('click', () => store.set('appearance.material', k));
       grid.append(b);

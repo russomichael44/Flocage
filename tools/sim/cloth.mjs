@@ -111,6 +111,9 @@ export function simulate(asm, sdf, opts = {}) {
   let frame = 0;
   const log = opts.log || (() => {});
   const kStretch = opts.stretchK ?? 1.0;
+  // pinned particles (rigid parts such as a cap brim) keep their initial position
+  const pinned = opts.pinned || null;
+  const pinPos = pinned ? Float64Array.from(x) : null;
   for (const ph of phases) {
     for (let f = 0; f < ph.frames; f++, frame++) {
       const grav = ph.gravity ? g : 0;
@@ -205,10 +208,15 @@ export function simulate(asm, sdf, opts = {}) {
             x[b] -= dx * corr; x[b + 1] -= dy * corr; x[b + 2] -= dz * corr;
           }
         }
+        if (pinned) for (let i = 0; i < N; i++) if (pinned[i]) {
+          const i3 = i * 3;
+          x[i3] = prev[i3] = pinPos[i3]; x[i3 + 1] = prev[i3 + 1] = pinPos[i3 + 1]; x[i3 + 2] = prev[i3 + 2] = pinPos[i3 + 2];
+        }
         // body collision + friction
         if (ph.collide !== false) {
           for (let i = 0; i < N; i++) {
             const i3 = i * 3;
+            if (pinned && pinned[i]) continue;
             sdf.sample(x[i3], x[i3 + 1], x[i3 + 2], out);
             const pen = thickness - out[0];
             if (pen > 0) {
@@ -225,19 +233,22 @@ export function simulate(asm, sdf, opts = {}) {
         }
       }
       if (frame % 50 === 0) {
-        let maxSeam = 0;
+        let maxSeam = 0, worst = 0;
         for (let c = 0; c < pairs.length; c += 2) {
           const a = pairs[c] * 3, b = pairs[c + 1] * 3;
-          maxSeam = Math.max(maxSeam, Math.hypot(x[b] - x[a], x[b + 1] - x[a + 1], x[b + 2] - x[a + 2]));
+          const gap = Math.hypot(x[b] - x[a], x[b + 1] - x[a + 1], x[b + 2] - x[a + 2]);
+          if (gap > maxSeam) { maxSeam = gap; worst = c; }
         }
-        log(`frame ${frame} phase ${ph.name} maxSeamGap ${maxSeam.toFixed(2)} self ${selfPairs.length / 2}`);
+        const nm = (i) => asm.pieces?.[pieceOf[i]]?.id ?? pieceOf[i];
+        log(`frame ${frame} phase ${ph.name} maxSeamGap ${maxSeam.toFixed(2)} (${nm(pairs[worst])}/${nm(pairs[worst + 1])}) self ${selfPairs.length / 2}`);
       }
     }
   }
   // final: snap seam pairs together
   for (let c = 0; c < pairs.length; c += 2) {
     const a = pairs[c] * 3, b = pairs[c + 1] * 3;
-    for (let k = 0; k < 3; k++) { const m = (x[a + k] + x[b + k]) / 2; x[a + k] = m; x[b + k] = m; }
+    const pa = pinned && pinned[pairs[c]], pb = pinned && pinned[pairs[c + 1]];
+    for (let k = 0; k < 3; k++) { const m = pa ? x[a + k] : pb ? x[b + k] : (x[a + k] + x[b + k]) / 2; x[a + k] = m; x[b + k] = m; }
   }
   return asm;
 }

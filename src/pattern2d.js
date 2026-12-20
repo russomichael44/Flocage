@@ -1,7 +1,7 @@
 // Sewing pattern editor: real-size pieces with rulers, artwork placement (move / scale / rotate / snap).
 import { store } from './state.js';
 import { renderLayer } from './layers.js';
-import { shade, luminance, mix } from './atlas.js';
+import { shade, luminance, mix, layerInstances } from './atlas.js';
 import { t, tr } from './i18n.js';
 
 const UNIT = { mm: 0.1, cm: 1, in: 2.54 };
@@ -38,13 +38,13 @@ export class PatternEditor {
     this.meta = meta;
     // layout: strips (ribs) on top, sleeves, then the body pieces
     const P = meta.pieces.map((p, i) => ({ ...p, i, w: p.bbox[2] - p.bbox[0], h: p.bbox[3] - p.bbox[1] }));
-    const rows = [
+    const rows = meta.layout ? meta.layout.map((r) => r.map((id) => P.find((p) => p.id === id)).filter(Boolean)) : [
       P.filter((p) => p.material === 'rib'),
       P.filter((p) => p.id.startsWith('sleeve')).sort((a, b) => (a.id === 'sleeveN' ? -1 : 1)),
       P.filter((p) => ['front', 'sideN', 'sideP', 'back'].includes(p.id)).sort((a, b) => ['front', 'sideN', 'sideP', 'back'].indexOf(a.id) - ['front', 'sideN', 'sideP', 'back'].indexOf(b.id)),
       P.filter((p) => !p.id.startsWith('sleeve') && p.material !== 'rib' && !['front', 'sideN', 'sideP', 'back'].includes(p.id)),
     ].filter((r) => r.length);
-    const gap = 8, labelGap = 7;
+    const gap = 8, labelGap = meta.layout ? 10 : 7;
     const rowW = rows.map((r) => r.reduce((s, p) => s + p.w, 0) + gap * (r.length - 1));
     const W = Math.max(...rowW);
     let y = 0;
@@ -52,7 +52,7 @@ export class PatternEditor {
     for (const [ri, r] of rows.entries()) {
       let x = (W - rowW[ri]) / 2;
       const h = Math.max(...r.map((p) => p.h));
-      if (ri === 0 && r.length > 2) {
+      if (ri === 0 && r.length > 2 && !meta.layout) {
         // strips: wrap into several lines if too long
         let lx = 0, ly = y;
         for (const p of r) {
@@ -162,6 +162,8 @@ export class PatternEditor {
       }
     }
     const layers = store.project.layers.filter((l) => (l.side || 'outside') === this.side && l.visible !== false);
+    // each layer plus its copies carried over the seams onto the neighbouring pieces
+    const insts = layerInstances(this.meta, layers);
     for (const pc of this.pieces) {
       ctx.save();
       this.piecePath(ctx, pc);
@@ -173,7 +175,7 @@ export class PatternEditor {
       ctx.save();
       this.piecePath(ctx, pc);
       ctx.clip();
-      for (const l of layers) if (l.piece === pc.id) this.drawLayer(ctx, l);
+      for (const it of insts) if (it.piece === pc.id) this.drawLayer(ctx, it.l, it.wrapped ? it : null);
       // centre line
       const base = store.project.fabric.color;
       const lum = luminance(store.project.fabric.mode === 'gradient' ? store.project.fabric.stops[0].color : base);
@@ -197,10 +199,26 @@ export class PatternEditor {
       ctx.fillStyle = light ? '#2a2d30' : '#d9dde0';
       ctx.font = `500 ${fs * d}px Inter, sans-serif`;
       const name = this.pieceLabel(pc);
-      ctx.fillText(name, lx * d, (ly + fs + 6) * d);
+      // narrow pieces (cap panels): the name goes on two lines instead of running into the neighbours
+      const room = (pc.w + 6) * this.scale * d;
+      let lines = [name];
+      if (ctx.measureText(name).width > room && name.includes(' ')) {
+        const words = name.split(' ');
+        let best = null;
+        for (let k = 1; k < words.length; k++) {
+          const a = words.slice(0, k).join(' '), b = words.slice(k).join(' ');
+          const wmax = Math.max(ctx.measureText(a).width, ctx.measureText(b).width);
+          if (!best || wmax < best.w) best = { w: wmax, l: [a, b] };
+        }
+        lines = best.l;
+      }
+      lines.forEach((ln, k) => ctx.fillText(ln, lx * d, (ly + fs + 6 + k * fs * 1.15) * d));
+      const extra = (lines.length - 1) * fs * 1.15;
       ctx.fillStyle = css.getPropertyValue('--muted') || '#8d969d';
       ctx.font = `400 ${fs * 0.86 * d}px Inter, sans-serif`;
-      ctx.fillText(`${fmt(pc.w, unit, 0)} × ${fmt(pc.h, unit, 0)} ${unit} · ${tr({ fr: 'coupe 1', en: 'cut 1' })}`, lx * d, (ly + fs * 2.1 + 8) * d);
+      const dims = `${fmt(pc.w, unit, 0)} × ${fmt(pc.h, unit, 0)} ${unit}`;
+      const dimsFull = `${dims} · ${tr({ fr: 'coupe 1', en: 'cut 1' })}`;
+      ctx.fillText(ctx.measureText(dimsFull).width > room ? dims : dimsFull, lx * d, (ly + fs * 2.1 + 8 + extra) * d);
     }
     this.drawSelection(ctx);
     this.drawGuides(ctx);
@@ -215,11 +233,19 @@ export class PatternEditor {
       waistband: { fr: 'Bord-côte bas', en: 'Waistband' }, sideP: { fr: 'Côté gauche (filet)', en: 'Left side (mesh)' }, sideN: { fr: 'Côté droit (filet)', en: 'Right side (mesh)' },
       hoodP: { fr: 'Capuche gauche', en: 'Left hood' }, hoodN: { fr: 'Capuche droite', en: 'Right hood' }, pocket: { fr: 'Poche', en: 'Pocket' },
     };
-    return tr(names[pc.id]) || pc.label;
+    if (pc.label && typeof pc.label === 'object') return tr(pc.label);
+    return tr(names[pc.id]) || pc.label || pc.id;
   }
 
-  drawLayer(ctx, l) {
-    const c = this.layerCenter(l);
+  drawLayer(ctx, l, inst = null) {
+    let c, rot = l.rot;
+    if (inst) {
+      // copy on a sewn neighbour: centre and angle in that piece's pattern frame (y up), the sheet is y down
+      const pc = this.pieceById(inst.piece);
+      if (!pc) return;
+      c = this.toSheet(pc, inst.cx, inst.cy);
+      rot = inst.rot;
+    } else c = this.layerCenter(l);
     if (!c) return;
     const d = this.dpr;
     const [sx, sy] = this.toScreen(c[0], c[1]);
@@ -227,7 +253,7 @@ export class PatternEditor {
     const can = renderLayer(l, Math.min(140, ppc));
     ctx.save();
     ctx.translate(sx * d, sy * d);
-    ctx.rotate((l.rot * Math.PI) / 180);
+    ctx.rotate((rot * Math.PI) / 180);
     ctx.globalAlpha = l.opacity ?? 1;
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(can, (-l.w / 2) * ppc, (-l.h / 2) * ppc, l.w * ppc, l.h * ppc);
@@ -550,6 +576,17 @@ export class PatternEditor {
 
   // default position for new artwork: centre of the piece in view or the front
   defaultPlacement() {
+    const mp = this.meta?.mainPlace;
+    if (mp && this.side !== 'inside') {
+      const pc = this.pieceById(mp.piece);
+      if (pc) {
+        // mp.y: from the top of the piece; seamX: centred on the seam along the piece's left edge (cap front)
+        const yPat = pc.bbox[3] - mp.y;
+        let x = mp.x || 0;
+        if (mp.seamX) x = edgeXAt(pc.outline, yPat, -1) - (pc.bbox[0] + pc.bbox[2]) / 2;
+        return { piece: pc.id, x, y: mp.y, wrap: !!mp.wrap, fixedY: true, w: mp.w };
+      }
+    }
     const pc = this.pieceById(this.side === 'inside' ? 'back' : 'front') || this.pieces[0];
     return { piece: pc.id, x: 0, y: pc.id === 'back' && this.side === 'inside' ? 5 : Math.min(18, pc.h * 0.3) };
   }
@@ -559,4 +596,16 @@ export class PatternEditor {
     const pc = this.pieceAt(wx, wy) || this.nearestPiece(wx, wy);
     return { piece: pc.id, x: wx - (pc.ox + pc.w / 2), y: wy - pc.oy };
   }
+}
+
+// x of a piece outline at height y, on its left (side −1) or right (side +1) edge
+function edgeXAt(outline, y, side) {
+  let best = null;
+  for (let i = 0; i < outline.length; i++) {
+    const a = outline[i], b = outline[(i + 1) % outline.length];
+    if ((a[1] - y) * (b[1] - y) > 0 || a[1] === b[1]) continue;
+    const x = a[0] + ((y - a[1]) / (b[1] - a[1])) * (b[0] - a[0]);
+    if (best === null || (side < 0 ? x < best : x > best)) best = x;
+  }
+  return best ?? 0;
 }

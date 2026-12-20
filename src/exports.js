@@ -53,6 +53,7 @@ export function placements(app) {
 
 // reference size of the garment: front width at the chest, measured flat (cm)
 export function frontWidth(meta) {
+  if (meta.refWidth) return meta.refWidth; // vest: chest, tote: bag width, cap: the two front panels at the base
   const pc = meta.pieces.find((p) => p.id === 'front');
   if (!pc) return 50;
   const side = pc.segments.find((s) => s.name === 'sideP');
@@ -150,9 +151,12 @@ export async function specSheetPdf(app, k = 1) {
     const fromCentre = ((p.bbox[0] + p.bbox[2]) / 2 - cxPiece) * k;
     const fromTop = (pc.bbox[3] - p.bbox[3]) * k;
     const nc = neckCentreY(pc);
+    const fr = getLang() === 'fr';
+    // the high point shoulder is the reference on the body pieces of tops; elsewhere the top of the piece
+    const hps = (!meta.kind || meta.kind === 'top' || meta.kind === 'vest') && ['front', 'back', 'frontP', 'frontN'].includes(p.pid);
     const lines = [
       `${t('size')}: ${U(p.w * k)} x ${U(p.h * k)} ${unit}`,
-      `${getLang() === 'fr' ? 'Haut de l’impression' : 'Top of print'}: ${U(fromTop)} ${unit} ${getLang() === 'fr' ? 'sous le point haut épaule (HPS)' : 'below high point shoulder (HPS)'}`,
+      `${fr ? 'Haut de l’impression' : 'Top of print'}: ${U(fromTop)} ${unit} ${hps ? (fr ? 'sous le point haut épaule (HPS)' : 'below high point shoulder (HPS)') : (fr ? 'depuis le haut de la pièce' : 'from the top of the piece')}`,
       nc !== null && (p.pid === 'front' || p.pid === 'back') ? `${getLang() === 'fr' ? 'Sous l’encolure (milieu)' : 'Below neckline (centre)'}: ${U((nc - p.bbox[3]) * k)} ${unit}` : null,
       `${getLang() === 'fr' ? 'Centre horizontal' : 'Horizontal centre'}: ${Math.abs(fromCentre) < 0.05 ? (getLang() === 'fr' ? 'centré' : 'centred') : `${U(Math.abs(fromCentre))} ${unit} ${fromCentre > 0 ? (getLang() === 'fr' ? 'vers la droite (vu de face)' : 'to the right (as seen)') : (getLang() === 'fr' ? 'vers la gauche (vu de face)' : 'to the left (as seen)')}`}`,
       `${t('layers')}: ${p.items.map((it) => it.l.name || it.l.type).join(', ')}`,
@@ -202,7 +206,7 @@ export function exportPrintFiles(app) {
     if (o.different) {
       const inp = h('input.input', { type: 'number', step: 0.1, value: (o.unit === 'in' ? o.width / 2.54 : o.width).toFixed(1), style: { width: '120px' } });
       inp.addEventListener('input', () => { const v = parseFloat(inp.value); if (v > 5) { o.width = o.unit === 'in' ? v * 2.54 : v; drawDpi(); } });
-      sizeBox.append(h('div.row', {}, h('label', {}, t('frontWidth')), inp, seg([['cm', 'cm'], ['in', 'in']], o.unit, (v) => { o.unit = v; refresh(); })),
+      sizeBox.append(h('div.row', {}, h('label', {}, t('refWidth.' + (app.g.meta.kind || 'top'))), inp, seg([['cm', 'cm'], ['in', 'in']], o.unit, (v) => { o.unit = v; refresh(); })),
         h('div.muted', { style: { fontSize: '11px' } }, `${t('differentSize')} · ${tr(app.entry.name)}: ${f1(ref)} cm`));
     }
     drawDpi();

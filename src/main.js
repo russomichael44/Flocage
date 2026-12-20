@@ -60,8 +60,10 @@ async function setGarment(id, { keepView = false } = {}) {
     app.layout = atlasLayout(g.meta, ATLAS);
     app.geom = new GarmentGeometry(g, app.layout);
     store.project.garmentId = entry.id;
-    // artwork on pieces this garment does not have goes to the front
-    for (const l of store.project.layers) if (!g.meta.pieces.some((p) => p.id === l.piece)) { l.piece = 'front'; l.x = 0; }
+    // artwork on pieces this garment does not have goes to the main print area
+    const P = g.meta.pieces;
+    const main = g.meta.mainPlace?.piece || (P.some((p) => p.id === 'front') ? 'front' : P[0].id);
+    for (const l of store.project.layers) if (!P.some((p) => p.id === l.piece)) { l.piece = main; l.x = 0; }
     app.viewer.setGarment(app.geom, g.meta);
     app.editor.setGarment(g.meta);
     applyAppearance();
@@ -131,14 +133,20 @@ app.addImages = async (files, at) => {
     const pl = at || app.editor.defaultPlacement();
     const l = await layerFromFile(f, pl.piece, app.editor.side);
     const pc = app.g.meta.pieces.find((p) => p.id === pl.piece);
-    const pw = pc.bbox[2] - pc.bbox[0];
-    // a sensible starting size: 28 cm wide on the front/back, smaller on sleeves
-    const target = Math.min(pl.piece === 'front' || pl.piece === 'back' ? 28 : pw * 0.6, pw * 0.75);
+    const pw = pc.bbox[2] - pc.bbox[0], ph = pc.bbox[3] - pc.bbox[1];
+    // a sensible starting size: 28 cm wide on the front/back of a top, a chest logo on the vest,
+    // a front logo across the seam of the cap, smaller on sleeves
+    const kind = app.g.meta.kind;
+    const big = pl.piece === 'front' || pl.piece === 'back';
+    let target = pl.w || (kind === 'cap' ? 8.5 : kind === 'vest' ? 9.5 : kind === 'tote' ? 24 : big ? 28 : pw * 0.6);
+    if (!pl.wrap) target = Math.min(target, pw * 0.75);
     const k = target / l.w;
     l.w *= k; l.h *= k;
-    if (l.h > (pc.bbox[3] - pc.bbox[1]) * 0.7) { const k2 = ((pc.bbox[3] - pc.bbox[1]) * 0.7) / l.h; l.w *= k2; l.h *= k2; }
+    const hMax = kind === 'cap' ? 5.5 : ph * 0.7;
+    if (l.h > hMax) { const k2 = hMax / l.h; l.w *= k2; l.h *= k2; }
     l.x = (pl.x || 0) + i * 2;
-    l.y = at ? pl.y : Math.max(pl.y, l.h / 2 + (pl.piece === 'front' ? 9 : 6)) + i * 2;
+    l.y = at || pl.fixedY ? pl.y + i * 2 : Math.max(pl.y, l.h / 2 + (pl.piece === 'front' ? 9 : 6)) + i * 2;
+    if (pl.wrap && !at) l.wrap = true;
     addLayer(l);
   }
 };
@@ -146,18 +154,31 @@ app.addText = async () => {
   await loadFont('Anton');
   const pl = app.editor.defaultPlacement();
   const l = newTextLayer({ piece: pl.piece, side: app.editor.side, text: 'FLOCAGE', font: 'Anton' });
+  if (pl.wrap) l.wrap = true;
+  fitSmall(l, pl);
   const lum = parseInt(store.project.fabric.color.slice(1), 16);
   const L = (0.2126 * ((lum >> 16) & 255) + 0.7152 * ((lum >> 8) & 255) + 0.0722 * (lum & 255)) / 255;
   l.color = L > 0.6 ? '#151515' : '#ffffff';
-  l.y = pl.y + l.h / 2;
+  l.y = pl.fixedY ? pl.y : pl.y + l.h / 2;
   addLayer(l);
 };
 app.addShape = () => {
   const pl = app.editor.defaultPlacement();
   const l = newShapeLayer({ piece: pl.piece, side: app.editor.side, shape: 'star' });
-  l.y = pl.y + l.h / 2;
+  if (pl.wrap) l.wrap = true;
+  fitSmall(l, pl);
+  l.y = pl.fixedY ? pl.y : pl.y + l.h / 2;
   addLayer(l);
 };
+// text and shapes on small print areas (cap front, chest logo of the vest)
+function fitSmall(l, pl) {
+  const kind = app.g.meta.kind;
+  const maxW = pl.w ? pl.w + 1 : kind === 'cap' ? 9 : kind === 'vest' ? 10 : null, maxH = kind === 'cap' ? 5.5 : 8;
+  if (pl.x) l.x = pl.x;
+  if (!maxW) return;
+  const k = Math.min(1, maxW / l.w, maxH / l.h);
+  l.w *= k; l.h *= k;
+}
 app.deleteLayers = (ids) => {
   if (!ids.length) return;
   store.checkpoint();
@@ -280,6 +301,9 @@ async function openProjects() {
     m.close();
     const garmentId = store.project.garmentId;
     store.load({ project: { garmentId } });
+    const c = app.catalog.find((x) => x.id === garmentId);
+    if (c?.material) store.project.appearance.material = c.material;
+    applyAppearance();
     store.projectId = null;
     await repaintNow();
     updateTitles();
@@ -295,19 +319,23 @@ async function openProjects() {
 // -------------------------------------------------------------------------------------------------- models
 function openModels() {
   const m = modal(t('chooseModel'), { wide: true });
-  const fams = [...new Set(app.catalog.map((c) => c.family))];
-  for (const f of fams) {
-    m.body.append(h('div.fam-h', {}, t('families.' + f)));
-    const grid = h('div.models');
-    for (const c of app.catalog.filter((x) => x.family === f)) {
-      const img = h('img', { src: `${base}garments/thumbs/${c.id}.webp`, alt: '', loading: 'lazy' });
-      img.onerror = () => { img.replaceWith(h('div.ph')); };
-      const card = h('button.model-card' + (c.id === app.g?.id ? '.on' : ''), {}, img, h('div', {}, h('b', {}, tr(c.name)), h('small', {}, tr(c.cut))));
-      card.onclick = async () => { m.close(); if (c.id !== app.g.id) { store.checkpoint(); await setGarment(c.id); } };
-      grid.append(card);
-    }
-    m.body.append(grid);
+  const grid = h('div.models');
+  for (const c of app.catalog) {
+    const img = h('img', { src: `${base}garments/thumbs/${c.id}.webp`, alt: '', loading: 'lazy' });
+    img.onerror = () => { img.replaceWith(h('div.ph')); };
+    const card = h('button.model-card' + (c.id === app.g?.id ? '.on' : ''), {}, img, h('div', {}, h('b', {}, tr(c.name)), h('small', {}, tr(c.cut))));
+    card.onclick = async () => {
+      m.close();
+      if (c.id === app.g.id) return;
+      store.checkpoint();
+      // each product comes in its own cloth (jersey, piqué, ripstop nylon, canvas, twill)
+      if (c.material) store.project.appearance.material = c.material;
+      await setGarment(c.id);
+      store.emit({ appearance: true, path: 'appearance.material' });
+    };
+    grid.append(card);
   }
+  m.body.append(grid);
 }
 
 // --------------------------------------------------------------------------------------------- export menu
@@ -470,8 +498,12 @@ async function boot() {
     }
   } catch (e) { console.warn(e); }
   const params = new URLSearchParams(location.search);
-  if (params.get('garment')) store.project.garmentId = params.get('garment');
-  await setGarment(store.project.garmentId || 'tee-flat');
+  if (params.get('garment')) {
+    store.project.garmentId = params.get('garment');
+    const c = app.catalog.find((x) => x.id === store.project.garmentId);
+    if (c?.material) store.project.appearance.material = c.material;
+  }
+  await setGarment(store.project.garmentId || 'tee');
   app.panels = new Panels(app);
   document.querySelectorAll('#unitSeg button').forEach((b) => b.classList.toggle('on', b.dataset.unit === store.project.units));
   $('#btnUndo').disabled = true; $('#btnRedo').disabled = true;

@@ -1,5 +1,6 @@
 // Procedural, tileable knit textures: height → normal map, cavity (AO) map, roughness, alpha (mesh holes).
-// Every structure is modelled from yarn loops (single jersey V stitches, rib wales, piqué cells, waffle pockets, mesh holes).
+// Every structure is modelled from yarn loops (single jersey V stitches, rib wales, piqué cells, waffle pockets, mesh holes)
+// or, for woven cloths, from interlaced warp and weft yarns (ripstop nylon, cotton canvas, twill).
 import * as THREE from 'three';
 
 export const MATERIALS = {
@@ -13,7 +14,37 @@ export const MATERIALS = {
   waffle:    { tile: 1.3,  normal: 1.35, rough: 0.92, sheen: 0.5,  sheenRough: 0.75, cavity: 0.8 },
   fleece:    { tile: 0.75, normal: 0.9,  rough: 0.96, sheen: 0.85, sheenRough: 0.5,  cavity: 0.5 },
   mesh:      { tile: 0.9,  normal: 1.1,  rough: 0.6,  sheen: 0.3,  sheenRough: 0.4,  cavity: 0.5, alpha: true, specular: 0.6 },
+  // woven cloths
+  nylon:     { tile: 1.0,  normal: 0.45, rough: 0.42, sheen: 0.18, sheenRough: 0.3,  cavity: 0.22, specular: 0.85, woven: true },
+  canvas:    { tile: 0.55, normal: 1.05, rough: 0.95, sheen: 0.35, sheenRough: 0.8,  cavity: 0.6,  woven: true },
+  twill:     { tile: 0.42, normal: 0.95, rough: 0.86, sheen: 0.42, sheenRough: 0.65, cavity: 0.55, woven: true },
 };
+
+// woven structure: n warp yarns (vertical) × n weft yarns (horizontal) per tile; top(i, j) = warp over weft;
+// thick(i) / thickW(j) = relative yarn thickness (ripstop grid)
+function wovenField(n, top, opt = {}) {
+  const thick = opt.thick || (() => 1), thickW = opt.thickW || thick;
+  const fuzz = makeNoise(64, 21), slub = makeNoise(16, 23);
+  return (px, py, S) => {
+    const u = (px / S) * n, v = (py / S) * n;
+    const i = Math.floor(u), j = Math.floor(v);
+    const fu = u - i, fv = v - j;
+    const wi = ((i % n) + n) % n, wj = ((j % n) + n) % n;
+    const tw = thick(wi), tf = thickW(wj);
+    // yarn cross-sections (slightly flattened, with slubs along the yarn)
+    const sl = 0.88 + 0.24 * slub((wi + 0.5) * 1.0, v * 0.5);
+    const sf = 0.88 + 0.24 * slub(u * 0.5, (wj + 0.5) * 1.0 + 7);
+    const pw = Math.sqrt(Math.max(0, 1 - Math.pow((fu - 0.5) / (0.47 * Math.min(1.06, tw)), 2))) * sl * tw;
+    const pf = Math.sqrt(Math.max(0, 1 - Math.pow((fv - 0.5) / (0.47 * Math.min(1.06, tf)), 2))) * sf * tf;
+    // the yarn on top arches over the crossing; ply twist striations run along each yarn
+    const plyW = 1 - (opt.twist ?? 0.25) * 0.5 * (1 + Math.sin((v * 6 + fu * 2.4) * Math.PI));
+    const plyF = 1 - (opt.twist ?? 0.25) * 0.5 * (1 + Math.sin((u * 6 + fv * 2.4) * Math.PI));
+    let hw, hf;
+    if (top(wi, wj)) { hw = pw * (0.62 + 0.38 * Math.sin(Math.PI * fv)) * plyW; hf = pf * 0.42 * plyF; }
+    else { hf = pf * (0.62 + 0.38 * Math.sin(Math.PI * fu)) * plyF; hw = pw * 0.42 * plyW; }
+    return Math.max(hw, hf) + (opt.fuzz ?? 0.06) * fuzz((px / S) * 64, (py / S) * 64);
+  };
+}
 
 // deterministic hash for tileable per-cell jitter
 function hash(i, j, s = 0) {
@@ -156,6 +187,26 @@ function genHeight(kind, S) {
       };
       break;
     }
+    case 'nylon': {
+      // ripstop: a fine plain weave reinforced by a grid of doubled yarns every 5 mm
+      const n = 32;
+      const grid = (i) => (i % 16 === 0 || i % 16 === 1 ? 1.35 : 0.85);
+      const W = wovenField(n, (i, j) => (i + j) % 2 === 0, { thick: grid, twist: 0.05, fuzz: 0.015 });
+      f = (x, y) => W(x, y, S);
+      break;
+    }
+    case 'canvas': {
+      // heavy cotton plain weave, irregular slubby yarns
+      const W = wovenField(10, (i, j) => (i + j) % 2 === 0, { twist: 0.3, fuzz: 0.12, thick: (i) => 0.92 + 0.16 * hash(i, 3, 31), thickW: (j) => 0.9 + 0.2 * hash(5, j, 37) });
+      f = (x, y) => W(x, y, S) + 0.05 * fuzz2((x / S) * 16, (y / S) * 16);
+      break;
+    }
+    case 'twill': {
+      // 2/1 twill: the warp floats over two wefts, shifted by one each row → diagonal wales
+      const W = wovenField(12, (i, j) => (((i - j) % 3) + 3) % 3 !== 0, { twist: 0.3, fuzz: 0.07 });
+      f = (x, y) => W(x, y, S);
+      break;
+    }
     default: f = () => 0.5;
   }
   for (let y = 0, k = 0; y < S; y++) for (let x = 0; x < S; x++, k++) H[k] = f(x + 0.5, y + 0.5, k);
@@ -209,7 +260,7 @@ export function getFabricTextures(kind, size = 512) {
   const key = kind + size;
   if (cache.has(key)) return cache.get(key);
   const { H, A } = genHeight(kind, size);
-  const maps = heightToMaps(H, A, size, kind === 'waffle' || kind === 'pique' ? 4 : 3.2);
+  const maps = heightToMaps(H, A, size, kind === 'waffle' || kind === 'pique' ? 4 : kind === 'canvas' || kind === 'twill' ? 3.6 : 3.2);
   const mk = (can, srgb = false) => {
     if (!can) return null;
     const t = new THREE.CanvasTexture(can);
