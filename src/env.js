@@ -1,5 +1,5 @@
 // Studio lighting environment as an HDR equirectangular map: soft boxes (key, fill, top, rim) in a grey room.
-// The same map lights the real-time view (through PMREM) and the path tracer, so both look alike.
+// The map lights the real-time view (through PMREM).
 import * as THREE from 'three';
 
 const PANELS = [

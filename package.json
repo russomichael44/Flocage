@@ -57,7 +57,9 @@
       "shortcutName": "Flocage Studio",
       "artifactName": "FlocageStudio-Setup-${version}.exe",
       "language": "1036",
-      "installerLanguages": ["fr_FR"]
+      "installerLanguages": [
+        "fr_FR"
+      ]
     },
     "portable": {
       "artifactName": "FlocageStudio-Portable-${version}.exe"
@@ -99,9 +101,7 @@
     "opentype.js": "^2.0.2",
     "pdf-lib": "^1.17.1",
     "three": "^0.187.0",
-    "three-gpu-pathtracer": "^0.0.28",
     "three-mesh-bvh": "^0.10.1",
     "vite": "^8.4.4"
-  },
-  "dependencies": {}
+  }
 }

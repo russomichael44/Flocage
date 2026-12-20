@@ -6,7 +6,6 @@ import { store } from './state.js';
 import { t, tr, getLang } from './i18n.js';
 import { h, modal, seg, toast, progressBar } from './ui.js';
 import { saveBlob, canvasToBlob } from './platform.js';
-import { CatalogueRenderer, pathTraceBudget } from './pathtrace.js';
 import { layerInstances } from './atlas.js';
 import { renderLayer, imageReady } from './layers.js';
 import { layerSvg, vectorCapable } from './svgexport.js';
@@ -60,12 +59,14 @@ export function placements(app) {
 // --------------------------------------------------------------------------------------------- photos (PDF)
 // views offered for the photos (angles: viewer3d.js VIEW_ANGLES)
 const PHOTO_VIEWS = ['front', 'threequarter', 'side', 'back', 'threequarterR', 'sideR'];
+// phones and small tablets: smaller pictures so the PDF fits in memory
+const isMobile = () => /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && Math.min(screen.width, screen.height) < 900);
 
 export function exportPhotos(app) {
   const viewer = app.viewer;
-  const o = { views: new Set(['front', 'back']), perPage: 2, quality: 'standard' };
-  let job = null, cancelled = false, busy = false;
-  const m = modal(t('exportPhotos'), { wide: true, onClose: () => { cancelled = true; job?.cancel(); } });
+  const o = { views: new Set(['front', 'back']), perPage: 2 };
+  let cancelled = false, busy = false;
+  const m = modal(t('exportPhotos'), { wide: true, onClose: () => { cancelled = true; } });
   const go = h('button.btn.primary', {}, t('createPdf'));
   const count = h('div.muted', { style: { marginTop: '8px' } });
   const refresh = () => {
@@ -88,30 +89,25 @@ export function exportPhotos(app) {
   });
   const bar = progressBar();
   const info = h('div.muted', { style: { marginTop: '8px' } });
-  const hint = h('div.muted', { style: { marginTop: '6px', fontSize: '11.5px', lineHeight: '1.4' } }, t(pathTraceBudget().mobile ? 'qPhotoHintMobile' : 'qPhotoHint'));
-  hint.hidden = o.quality !== 'photo';
   m.body.append(h('div.render-cols', {},
     h('div', {}, h('div.muted', { style: { marginBottom: '8px' } }, t('choosePhotos')), grid),
     h('div', {},
       h('div.row', {}, h('label', {}, t('photosPerPage'))),
       seg([1, 2, 3, 4, 5, 6].map((n) => [n, String(n)]), o.perPage, (v) => { o.perPage = v; }),
-      h('div.row', {}, h('label', {}, t('quality'))),
-      seg([['standard', t('qStandard')], ['photo', t('qPhoto')]], o.quality, (v) => { o.quality = v; hint.hidden = v !== 'photo'; }),
-      hint,
       count, bar, info)));
   refresh();
   go.onclick = async () => {
     busy = true; cancelled = false; refresh();
     try {
       const views = PHOTO_VIEWS.filter((v) => o.views.has(v));
-      const bytes = await photosPdf(app, views, o, (f, msg) => { bar.set(f); info.textContent = msg; }, () => cancelled, (j) => { job = j; });
+      const bytes = await photosPdf(app, views, o, (f, msg) => { bar.set(f); info.textContent = msg; }, () => cancelled);
       if (bytes) {
         await saveBlob(new Blob([bytes], { type: 'application/pdf' }), `${projectSlug(app)}-photos.pdf`);
         info.textContent = t('done');
         toast(t('fileSaved'));
       }
     } catch (e) { console.error(e); toast(t('error') + ': ' + e.message); info.textContent = String(e.message || e); }
-    job = null; busy = false; refresh();
+    busy = false; refresh();
   };
   m.foot.append(go);
 }
@@ -126,52 +122,28 @@ const LAYOUTS = {
   6: { portrait: false, cols: 3, rows: 2 },
 };
 
-async function photosPdf(app, views, o, onProgress, isCancelled, setJob) {
+async function photosPdf(app, views, o, onProgress, isCancelled) {
   const viewer = app.viewer;
   const { portrait, cols, rows } = LAYOUTS[o.perPage] || LAYOUTS[2];
   const PW = portrait ? 595.28 : 841.89, PH = portrait ? 841.89 : 595.28;
   const M = 36, head = 66, foot = 22, gap = 14, cap = 18;
   const cw = (PW - 2 * M - gap * (cols - 1)) / cols;
   const ch = (PH - 2 * M - head - foot - gap * (rows - 1)) / rows - cap;
-  // picture size: ≈ 200 dpi, within what this device can render (phones: smaller pictures for the path tracer)
-  const budget = pathTraceBudget();
-  const maxSide = o.quality === 'photo' ? budget.maxSide : budget.mobile ? 1600 : 2400;
+  // picture size: ≈ 200 dpi, smaller on phones
+  const maxSide = isMobile() ? 1600 : 2400;
   const k = Math.min(2.8, maxSide / Math.max(cw, ch));
   const W = Math.round(cw * k), H = Math.round(ch * k);
   // renders
-  let shots = [];
+  const shots = [];
   const saved = { rot: viewer.group.rotation.y, pos: viewer.camera.position.clone(), target: viewer.controls.target.clone(), view: viewer.view, turn: viewer.turntable };
   viewer.turntable = false;
-  const standard = async () => {
-    const out = [];
+  try {
     for (const [i, v] of views.entries()) {
       if (isCancelled()) return null;
-      onProgress(i / views.length, t('views.' + v));
+      onProgress(i / views.length, `${t('views.' + v)} (${i + 1}/${views.length})`);
       await new Promise((r) => setTimeout(r, 0));
-      out.push(viewer.renderViews([v], W, H)[0]);
+      shots.push(viewer.renderViews([v], W, H)[0]);
     }
-    return out;
-  };
-  try {
-    if (o.quality === 'photo') {
-      // one GPU context for all the views; if the device gives up, the PDF is made with the standard render
-      const job = new CatalogueRenderer();
-      setJob(job);
-      try {
-        shots = await job.renderSeries(viewer, views.length, {
-          width: W, height: H, samples: budget.samples, textureSize: budget.textureSize, bounces: budget.bounces, tile: budget.tile,
-          prepare: (i) => viewer.setView(views[i], false),
-          onProgress: (i, s, tot) => onProgress((i + s / tot) / views.length, `${t('views.' + views[i])} (${i + 1}/${views.length}) · ${Math.floor(s)} / ${tot} ${t('samples')}`),
-        });
-      } catch (e) {
-        console.warn('photoreal render failed', e);
-        if (isCancelled()) return null;
-        toast(t('photoFallback'), 5000);
-        await new Promise((r) => setTimeout(r, 300));
-        shots = await standard();
-      }
-    } else shots = await standard();
-    if (!shots) return null;
   } finally {
     viewer.group.rotation.y = saved.rot;
     viewer.camera.position.copy(saved.pos);
@@ -384,8 +356,6 @@ export function exportVideo(app) {
   const preview = h('div.render-preview', { style: { minHeight: '320px' } }, h('img', { src: app.viewer.snapshot(1) }));
   const bar = progressBar();
   const info = h('div.muted', { style: { marginTop: '8px' } });
-  const hint = h('div.muted', { style: { marginTop: '6px', fontSize: '11.5px', lineHeight: '1.4' } }, t(pathTraceBudget().mobile ? 'qPhotoHintMobile' : 'qPhotoHint'));
-  hint.hidden = o.quality !== 'photo';
   m.body.append(h('div.render-cols', {}, preview, h('div', {},
     h('div.row', {}, h('label', {}, t('ratio'))),
     seg([['9:16', '9:16'], ['4:5', '4:5'], ['1:1', '1:1']], o.ratio, (v) => { o.ratio = v; }),
