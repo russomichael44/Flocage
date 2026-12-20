@@ -3,6 +3,8 @@ name: Build & release (APK + EXE)
 on:
   push:
     tags: ['v*']
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
@@ -75,7 +77,7 @@ jobs:
   release:
     name: GitHub release
     needs: [android, windows]
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'release' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -86,7 +88,8 @@ jobs:
       - run: ls -la assets
       - uses: softprops/action-gh-release@v2
         with:
-          name: Flocage Studio ${{ github.ref_name }}
+          tag_name: ${{ github.event.release.tag_name || github.ref_name }}
+          name: Flocage Studio ${{ github.event.release.tag_name || github.ref_name }}
           body_path: .github/RELEASE_NOTES.md
           files: assets/*
           fail_on_unmatched_files: true
