@@ -463,7 +463,10 @@ async function recordTurntable(viewer, W, H, dur, onProgress, isCancelled) {
   cam.position.set(target.x, target.y + d * 0.04, target.z + d);
   cam.lookAt(target);
   cam.updateProjectionMatrix();
-  const rot0 = viewer.group.rotation.y;
+  const rot0 = 0;
+  // flat garments swing (a full turn would show the edge of the board), worn garments turn 360°
+  const angleAt = viewer.meta.pose === 'flat' ? (f) => Math.sin(f * Math.PI * 2) * 0.62 : (f) => f * Math.PI * 2;
+  const rotSaved = viewer.group.rotation.y;
   const wasTurn = viewer.turntable;
   viewer.turntable = false;
   let result = null;
@@ -477,7 +480,7 @@ async function recordTurntable(viewer, W, H, dur, onProgress, isCancelled) {
       enc.configure({ codec: 'avc1.640028', width: W, height: H, bitrate: 12e6, framerate: fps });
       for (let i = 0; i < frames; i++) {
         if (isCancelled()) { enc.close(); return null; }
-        viewer.group.rotation.y = rot0 + (i / frames) * Math.PI * 2;
+        viewer.group.rotation.y = rot0 + angleAt(i / frames);
         renderer.render(viewer.scene, cam);
         const vf = new VideoFrame(canvas, { timestamp: Math.round((i * 1e6) / fps), duration: Math.round(1e6 / fps) });
         enc.encode(vf, { keyFrame: i % 60 === 0 });
@@ -502,7 +505,7 @@ async function recordTurntable(viewer, W, H, dur, onProgress, isCancelled) {
         const step = () => {
           const f = (performance.now() - t0) / (dur * 1000);
           if (f >= 1 || isCancelled()) { res(); return; }
-          viewer.group.rotation.y = rot0 + f * Math.PI * 2;
+          viewer.group.rotation.y = rot0 + angleAt(f);
           renderer.render(viewer.scene, cam);
           onProgress(f);
           requestAnimationFrame(step);
@@ -517,7 +520,7 @@ async function recordTurntable(viewer, W, H, dur, onProgress, isCancelled) {
     }
     onProgress(1);
   } finally {
-    viewer.group.rotation.y = rot0;
+    viewer.group.rotation.y = rotSaved;
     viewer.turntable = wasTurn;
     viewer.requestRender();
     renderer.dispose();

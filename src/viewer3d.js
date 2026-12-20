@@ -203,25 +203,29 @@ export class Viewer3D {
     this.requestRender();
   }
 
+  // views turn the garment (not the camera) so the backdrop and the studio light stay in place
   setView(v, animate = true) {
     this.view = v;
     const a = { front: 0, back: Math.PI, side: Math.PI / 2, threequarter: 0.55 }[v] ?? 0;
     const fit = this.size ? this.size * 0.62 / Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) : 200;
     const d = fit * Math.max(1, 0.9 / Math.max(0.5, this.camera.aspect));
     const c = this.center || new THREE.Vector3(0, 40, 0);
-    const to = new THREE.Vector3(c.x + Math.sin(a) * d, c.y + d * 0.04, c.z + Math.cos(a) * d);
-    this.group.rotation.y = 0;
-    if (!animate) { this.camera.position.copy(to); this.controls.target.copy(c); this.controls.update(); this.requestRender(); return; }
+    const to = new THREE.Vector3(c.x, c.y + d * 0.04, c.z + d);
+    const rotTo = -a;
+    if (!animate) { this.group.rotation.y = rotTo; this.camera.position.copy(to); this.controls.target.copy(c); this.controls.update(); this.requestRender(); return; }
     const from = this.camera.position.clone(), t0 = performance.now();
     const fromT = this.controls.target.clone();
+    let rotFrom = this.group.rotation.y % (Math.PI * 2);
+    let dr = rotTo - rotFrom; while (dr > Math.PI) dr -= Math.PI * 2; while (dr < -Math.PI) dr += Math.PI * 2;
     const step = () => {
-      const t = Math.min(1, (performance.now() - t0) / 450), e = t * t * (3 - 2 * t);
-      // interpolate on a circle around the target to avoid going through the garment
-      const fa = Math.atan2(from.x - c.x, from.z - c.z), ta = Math.atan2(to.x - c.x, to.z - c.z);
-      let da = ta - fa; if (da > Math.PI) da -= Math.PI * 2; if (da < -Math.PI) da += Math.PI * 2;
+      const t = Math.min(1, (performance.now() - t0) / 500), e = t * t * (3 - 2 * t);
+      // camera back to the front on a circle around the target (never through the garment)
+      const fa = Math.atan2(from.x - c.x, from.z - c.z);
+      let da = -fa; if (da > Math.PI) da -= Math.PI * 2; if (da < -Math.PI) da += Math.PI * 2;
       const ang = fa + da * e;
       const fd = Math.hypot(from.x - c.x, from.z - c.z), dd = fd + (d - fd) * e;
       this.camera.position.set(c.x + Math.sin(ang) * dd, from.y + (to.y - from.y) * e, c.z + Math.cos(ang) * dd);
+      this.group.rotation.y = rotFrom + dr * e;
       this.controls.target.lerpVectors(fromT, c, e);
       this.controls.update();
       this.requestRender();
@@ -246,7 +250,11 @@ export class Viewer3D {
   loop() {
     this.clock.update();
     const dt = this.clock.getDelta();
-    if (this.turntable) { this.group.rotation.y += dt * 0.6; this.needs = true; }
+    if (this.turntable) {
+      this.tt = (this.tt || 0) + dt;
+      this.group.rotation.y = this.meta?.pose === 'flat' ? Math.sin(this.tt * 0.55) * 0.62 : this.group.rotation.y + dt * 0.6;
+      this.needs = true;
+    }
     const changed = this.controls.update();
     if (!this.needs && !changed) return;
     this.needs = false;
@@ -273,7 +281,8 @@ export class Viewer3D {
     const out = [];
     for (const v of views) {
       const a = { front: 0, back: Math.PI, side: Math.PI / 2, threequarter: 0.55 }[v] ?? 0;
-      cam.position.set(c.x + Math.sin(a) * d, c.y + d * 0.04, c.z + Math.cos(a) * d);
+      this.group.rotation.y = -a;
+      cam.position.set(c.x, c.y + d * 0.04, c.z + d);
       cam.lookAt(c);
       cam.updateMatrixWorld();
       r.render(this.scene, cam);
