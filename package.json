@@ -1,0 +1,105 @@
+{
+  "name": "flocage-studio",
+  "productName": "Flocage Studio",
+  "version": "1.0.0",
+  "description": "Logiciel 3D de conception de vêtements imprimés : patrons de couture, aperçu 3D réaliste, rendus studio et fichiers d'impression.",
+  "private": true,
+  "type": "module",
+  "main": "electron/main.cjs",
+  "author": "Flocage Studio",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "garments": "node tools/sim/build-all.mjs",
+    "electron": "electron .",
+    "dist:win": "vite build && electron-builder --win --x64 --publish never",
+    "cap:sync": "vite build && npx cap sync android",
+    "fonts": "node scripts/copy-fonts.mjs",
+    "icons": "node tools/preview/icons.cjs android/app/src/main/res",
+    "android:debug": "vite build && npx cap sync android && cd android && ./gradlew assembleDebug"
+  },
+  "build": {
+    "appId": "app.flocage.studio",
+    "productName": "Flocage Studio",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "build/icon.png",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Flocage Studio",
+      "artifactName": "FlocageStudio-Setup-${version}.exe"
+    },
+    "portable": {
+      "artifactName": "FlocageStudio-Portable-${version}.exe"
+    },
+    "asar": true,
+    "compression": "maximum"
+  },
+  "devDependencies": {
+    "@capacitor/android": "^9.2.0",
+    "@capacitor/cli": "^9.2.0",
+    "@capacitor/core": "^9.2.0",
+    "@capacitor/filesystem": "^9.0.0",
+    "@capacitor/share": "^9.0.2",
+    "@fontsource/anton": "^5.3.1",
+    "@fontsource/archivo-black": "^5.3.1",
+    "@fontsource/bangers": "^5.3.1",
+    "@fontsource/bebas-neue": "^5.3.1",
+    "@fontsource/caveat": "^5.3.1",
+    "@fontsource/inter": "^5.3.2",
+    "@fontsource/lobster": "^5.3.1",
+    "@fontsource/montserrat": "^5.3.1",
+    "@fontsource/oswald": "^5.3.1",
+    "@fontsource/pacifico": "^5.3.1",
+    "@fontsource/permanent-marker": "^5.3.1",
+    "@fontsource/pirata-one": "^5.3.1",
+    "@fontsource/playfair-display": "^5.3.1",
+    "@fontsource/poppins": "^5.3.1",
+    "@fontsource/roboto-slab": "^5.3.1",
+    "@fontsource/rubik-mono-one": "^5.3.1",
+    "@fontsource/space-grotesk": "^5.3.1",
+    "@fontsource/unifrakturmaguntia": "^5.3.1",
+    "@kninnug/constrainautor": "^4.1.0",
+    "delaunator": "^5.1.0",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "imagetracerjs": "^1.2.6",
+    "jszip": "^3.10.2",
+    "mp4-muxer": "^5.2.2",
+    "opentype.js": "^2.0.2",
+    "pdf-lib": "^1.17.1",
+    "three": "^0.187.0",
+    "three-gpu-pathtracer": "^0.0.28",
+    "three-mesh-bvh": "^0.10.1",
+    "vite": "^8.4.4"
+  },
+  "dependencies": {}
+}

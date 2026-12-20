@@ -1,0 +1,12 @@
+{
+  "appId": "app.flocage.studio",
+  "appName": "Flocage Studio",
+  "webDir": "dist",
+  "android": {
+    "backgroundColor": "#151718",
+    "allowMixedContent": false
+  },
+  "server": {
+    "androidScheme": "https"
+  }
+}

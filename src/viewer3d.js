@@ -1,0 +1,335 @@
+// Real-time 3D view: physically based fabric, studio lighting, backdrop with light patterns, hanger.
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { getFabricTextures, MATERIALS } from './fabric.js';
+import { backdropCanvas } from './gobos.js';
+import { makeStudioEquirect } from './env.js';
+
+export class Viewer3D {
+  constructor(container) {
+    this.container = container;
+    const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.NeutralToneMapping;
+    renderer.toneMappingExposure = 1.0;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.VSMShadowMap;
+    container.appendChild(renderer.domElement);
+    this.renderer = renderer;
+    this.maxAniso = renderer.capabilities.getMaxAnisotropy();
+    const scene = new THREE.Scene();
+    this.scene = scene;
+    this.envEquirect = makeStudioEquirect();
+    const pm = new THREE.PMREMGenerator(renderer);
+    this.envTex = pm.fromEquirectangular(this.envEquirect).texture;
+    pm.dispose();
+    scene.environment = this.envTex;
+    scene.background = new THREE.Color(0xf4f3f0);
+    this.camera = new THREE.PerspectiveCamera(30, 1, 5, 3000);
+    this.controls = new OrbitControls(this.camera, renderer.domElement);
+    this.controls.enableDamping = true;
+    this.controls.dampingFactor = 0.08;
+    this.controls.minDistance = 40; this.controls.maxDistance = 600;
+    this.controls.addEventListener('change', () => this.requestRender());
+    // key light
+    this.key = new THREE.DirectionalLight(0xffffff, 2.0);
+    this.key.castShadow = true;
+    this.key.shadow.mapSize.set(2048, 2048);
+    this.key.shadow.radius = 14; this.key.shadow.blurSamples = 20;
+    this.key.shadow.bias = -0.0004; this.key.shadow.normalBias = 0.02;
+    const sc = this.key.shadow.camera; sc.left = -90; sc.right = 90; sc.top = 110; sc.bottom = -90; sc.near = 10; sc.far = 600;
+    scene.add(this.key); scene.add(this.key.target);
+    // backdrop
+    this.backdropTex = new THREE.CanvasTexture(document.createElement('canvas'));
+    this.backdropTex.colorSpace = THREE.SRGBColorSpace;
+    this.backdropMat = new THREE.MeshBasicMaterial({ map: this.backdropTex, toneMapped: false });
+    this.backdrop = new THREE.Mesh(new THREE.PlaneGeometry(520, 520), this.backdropMat);
+    this.backdrop.position.set(0, 40, -70);
+    scene.add(this.backdrop);
+    this.shadowCatcher = new THREE.Mesh(new THREE.PlaneGeometry(520, 520), new THREE.ShadowMaterial({ opacity: 0.35 }));
+    this.shadowCatcher.position.set(0, 40, -69.8);
+    this.shadowCatcher.receiveShadow = true;
+    scene.add(this.shadowCatcher);
+    this.group = new THREE.Group();
+    scene.add(this.group);
+    this.uniforms = { aoStrength: { value: 1 }, fabricRough: { value: 0.9 }, cavityStrength: { value: 0.5 }, uCavity: { value: null } };
+    this.materials = this.makeMaterials();
+    this.needs = true;
+    this.turntable = false;
+    this.clock = new THREE.Timer();
+    this.resizeObs = new ResizeObserver(() => this.resize());
+    this.resizeObs.observe(container);
+    this.resize();
+    this.loop = this.loop.bind(this);
+    renderer.setAnimationLoop(this.loop);
+  }
+
+  makeMaterials() {
+    const self = this;
+    const custom = (mat, kind) => {
+      mat.onBeforeCompile = (sh) => {
+        sh.uniforms.aoStrength = self.uniforms.aoStrength;
+        sh.uniforms.fabricRough = self.uniforms.fabricRough;
+        sh.uniforms.cavityStrength = self.uniforms.cavityStrength;
+        sh.uniforms.uCavity = { get value() { return self.cavityTex[kind]; } };
+        sh.vertexShader = sh.vertexShader
+          .replace('#include <common>', '#include <common>\nattribute float ao;\nvarying float vAo;')
+          .replace('#include <begin_vertex>', '#include <begin_vertex>\nvAo = ao;');
+        sh.fragmentShader = sh.fragmentShader
+          .replace('#include <common>', '#include <common>\nvarying float vAo;\nuniform float aoStrength;\nuniform float fabricRough;\nuniform float cavityStrength;\nuniform sampler2D uCavity;\nfloat printMask = 0.0;')
+          .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+            printMask = clamp((fabricRough - roughnessFactor) / max(0.05, fabricRough - 0.58), 0.0, 1.0);
+            #ifdef USE_NORMALMAP
+              float cav = texture2D(uCavity, vNormalMapUv).r;
+              diffuseColor.rgb *= mix(1.0, cav, cavityStrength * (1.0 - 0.75 * printMask));
+            #endif`)
+          .replace('mapN.xy *= normalScale;', 'mapN.xy *= normalScale * (1.0 - 0.55 * printMask);')
+          .replace('#include <aomap_fragment>', `#include <aomap_fragment>
+            float aoF = mix(1.0, vAo, aoStrength);
+            reflectedLight.indirectDiffuse *= aoF;
+            reflectedLight.indirectSpecular *= aoF;
+            reflectedLight.directDiffuse *= mix(1.0, aoF, 0.55);
+            reflectedLight.directSpecular *= mix(1.0, aoF, 0.55);`);
+      };
+      mat.customProgramCacheKey = () => 'fabric-' + kind;
+      return mat;
+    };
+    const mk = (kind) => custom(new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 1, metalness: 0, sheen: 0.5, sheenRoughness: 0.7, sheenColor: new THREE.Color(0.6, 0.6, 0.6), specularIntensity: 0.35 }), kind);
+    this.cavityTex = { main: null, rib: null, mesh: null };
+    return {
+      outside: [mk('main'), mk('rib'), mk('mesh')],
+      inside: [mk('main'), mk('rib'), mk('mesh')],
+    };
+  }
+
+  setAtlas(outsideCanvas, insideCanvas, roughCanvas) {
+    const mk = (c, srgb) => {
+      const t = new THREE.CanvasTexture(c);
+      t.flipY = false; t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+      t.anisotropy = this.maxAniso; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter;
+      return t;
+    };
+    if (!this.atlasOut) {
+      this.atlasOut = mk(outsideCanvas, true); this.atlasIn = mk(insideCanvas, true); this.roughTex = mk(roughCanvas, false);
+      for (const m of this.materials.outside) { m.map = this.atlasOut; m.roughnessMap = this.roughTex; m.needsUpdate = true; }
+      for (const m of this.materials.inside) { m.map = this.atlasIn; m.roughnessMap = this.roughTex; m.needsUpdate = true; }
+    } else {
+      this.atlasOut.needsUpdate = true; this.atlasIn.needsUpdate = true; this.roughTex.needsUpdate = true;
+    }
+    this.requestRender();
+  }
+
+  // appearance: material, texture strength, knit size; atlasCm = physical size of the atlas
+  setAppearance(app, fabric, atlasCm) {
+    const kinds = { main: app.material, rib: 'rib', mesh: 'mesh' };
+    for (const [slot, kind] of Object.entries(kinds)) {
+      const tex = getFabricTextures(kind);
+      const M = MATERIALS[kind];
+      const rep = atlasCm / (M.tile * app.knit);
+      for (const t of [tex.normal, tex.cavity, tex.alpha]) if (t) { t.repeat.set(rep, rep); t.anisotropy = this.maxAniso; t.needsUpdate = true; }
+      this.cavityTex[slot] = tex.cavity;
+      const i = { main: 0, rib: 1, mesh: 2 }[slot];
+      for (const side of ['outside', 'inside']) {
+        const m = this.materials[side][i];
+        m.normalMap = tex.normal;
+        const s = app.texture * 2 * M.normal * (side === 'inside' ? 0.8 : 1);
+        m.normalScale.set(s, s);
+        m.sheen = M.sheen; m.sheenRoughness = M.sheenRough;
+        const fc = new THREE.Color(fabric.color);
+        m.sheenColor.copy(fc).lerp(new THREE.Color(1, 1, 1), 0.55).multiplyScalar(0.8);
+        m.specularIntensity = M.specular ?? 0.35;
+        if (M.alpha) { m.alphaMap = tex.alpha; m.alphaTest = 0.5; m.side = THREE.FrontSide; } else { m.alphaMap = null; m.alphaTest = 0; }
+        m.needsUpdate = true;
+      }
+    }
+    // the mesh slot uses mesh texture even if the garment material is something else
+    const M = MATERIALS[app.material] || MATERIALS.cotton;
+    this.uniforms.fabricRough.value = M.rough;
+    this.uniforms.cavityStrength.value = M.cavity * Math.min(1.2, app.texture * 2);
+    this.uniforms.aoStrength.value = app.ao ? 1 : 0;
+    this.requestRender();
+  }
+
+  setGarment(geom, meta) {
+    for (const c of [...this.group.children]) { this.group.remove(c); }
+    this.geom = geom;
+    this.meta = meta;
+    const out = new THREE.Mesh(geom.outside, this.materials.outside);
+    const ins = new THREE.Mesh(geom.inside, this.materials.inside);
+    const rim = new THREE.Mesh(geom.rim, this.materials.outside);
+    for (const m of [out, ins, rim]) { m.castShadow = true; m.receiveShadow = true; this.group.add(m); }
+    this.garmentMeshes = [out, ins, rim];
+    // hanger
+    this.hanger = null;
+    if (meta.hanger) {
+      this.hanger = makeHanger(meta.hanger);
+      this.group.add(this.hanger);
+    }
+    const b = meta.bounds;
+    this.center = new THREE.Vector3(0, (b.min[1] + b.max[1]) / 2 + (meta.hanger ? 4 : 0), 0);
+    this.size = Math.max(b.max[0] - b.min[0], b.max[1] - b.min[1] + (meta.hanger ? 14 : 0));
+    this.key.target.position.copy(this.center);
+    this.setView('front', false);
+    this.requestRender();
+  }
+
+  setHanger(visible, colour) {
+    if (!this.hanger) return;
+    this.hanger.visible = visible;
+    this.hanger.traverse((o) => { if (o.material && o.material.name === 'hangerBody') o.material.color.set(colour); });
+    this.requestRender();
+  }
+
+  setScene(sc) {
+    const key = JSON.stringify([sc.bg, sc.gobo, sc.invert, sc.bgBright, sc.bgContrast]);
+    if (key !== this.bgKey) {
+      this.bgKey = key;
+      const c = backdropCanvas(sc, 1024);
+      const resized = !this.backdropTex.image || this.backdropTex.image.width !== c.width || this.backdropTex.image.height !== c.height;
+      this.backdropTex.image = c;
+      if (resized) this.backdropTex.dispose();
+      this.backdropTex.needsUpdate = true;
+      this.scene.background = new THREE.Color(sc.bg);
+    }
+    const az = THREE.MathUtils.degToRad(sc.lightAngle), el = THREE.MathUtils.degToRad(sc.lightHeight);
+    const c = this.center || new THREE.Vector3(0, 40, 0);
+    this.key.position.set(c.x + Math.sin(az) * Math.cos(el) * 300, c.y + Math.sin(el) * 300, c.z + Math.cos(az) * Math.cos(el) * 300);
+    this.key.intensity = 2.0 * sc.lightIntensity;
+    this.scene.environmentIntensity = 0.75 * sc.ambient;
+    this.shadowCatcher.material.opacity = sc.shadow * 0.7;
+    this.shadowCatcher.visible = sc.shadow > 0.01;
+    if (sc.fov && this.camera.fov !== sc.fov) { this.camera.fov = sc.fov; this.camera.updateProjectionMatrix(); this.setView(this.view || 'front', false); }
+    this.requestRender();
+  }
+
+  setView(v, animate = true) {
+    this.view = v;
+    const a = { front: 0, back: Math.PI, side: Math.PI / 2, threequarter: 0.55 }[v] ?? 0;
+    const fit = this.size ? this.size * 0.62 / Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) : 200;
+    const d = fit * Math.max(1, 0.9 / Math.max(0.5, this.camera.aspect));
+    const c = this.center || new THREE.Vector3(0, 40, 0);
+    const to = new THREE.Vector3(c.x + Math.sin(a) * d, c.y + d * 0.04, c.z + Math.cos(a) * d);
+    this.group.rotation.y = 0;
+    if (!animate) { this.camera.position.copy(to); this.controls.target.copy(c); this.controls.update(); this.requestRender(); return; }
+    const from = this.camera.position.clone(), t0 = performance.now();
+    const fromT = this.controls.target.clone();
+    const step = () => {
+      const t = Math.min(1, (performance.now() - t0) / 450), e = t * t * (3 - 2 * t);
+      // interpolate on a circle around the target to avoid going through the garment
+      const fa = Math.atan2(from.x - c.x, from.z - c.z), ta = Math.atan2(to.x - c.x, to.z - c.z);
+      let da = ta - fa; if (da > Math.PI) da -= Math.PI * 2; if (da < -Math.PI) da += Math.PI * 2;
+      const ang = fa + da * e;
+      const fd = Math.hypot(from.x - c.x, from.z - c.z), dd = fd + (d - fd) * e;
+      this.camera.position.set(c.x + Math.sin(ang) * dd, from.y + (to.y - from.y) * e, c.z + Math.cos(ang) * dd);
+      this.controls.target.lerpVectors(fromT, c, e);
+      this.controls.update();
+      this.requestRender();
+      if (t < 1) requestAnimationFrame(step);
+    };
+    step();
+  }
+
+  resize() {
+    const w = this.container.clientWidth, h = this.container.clientHeight;
+    if (!w || !h) return;
+    this.renderer.setSize(w, h, false);
+    this.renderer.domElement.style.width = w + 'px';
+    this.renderer.domElement.style.height = h + 'px';
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.requestRender();
+  }
+
+  requestRender() { this.needs = true; }
+
+  loop() {
+    this.clock.update();
+    const dt = this.clock.getDelta();
+    if (this.turntable) { this.group.rotation.y += dt * 0.6; this.needs = true; }
+    const changed = this.controls.update();
+    if (!this.needs && !changed) return;
+    this.needs = false;
+    if (this.onBeforeRender) this.onBeforeRender();
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  // offscreen renders from fixed views (spec sheet, thumbnails)
+  renderViews(views, w, h) {
+    const r = this.renderer;
+    const oldPR = r.getPixelRatio();
+    const cam = this.camera.clone();
+    cam.aspect = w / h;
+    cam.updateProjectionMatrix();
+    const c = this.center || new THREE.Vector3(0, 40, 0);
+    const fov = THREE.MathUtils.degToRad(cam.fov / 2);
+    const b = this.meta.bounds;
+    const gh = (b.max[1] - b.min[1]) + (this.hanger?.visible ? 12 : 0), gw = b.max[0] - b.min[0];
+    const d = Math.max((gh * 0.58) / Math.tan(fov), (gw * 0.58) / (Math.tan(fov) * cam.aspect));
+    const rot = this.group.rotation.y;
+    this.group.rotation.y = 0;
+    r.setPixelRatio(1);
+    r.setSize(w, h, false);
+    const out = [];
+    for (const v of views) {
+      const a = { front: 0, back: Math.PI, side: Math.PI / 2, threequarter: 0.55 }[v] ?? 0;
+      cam.position.set(c.x + Math.sin(a) * d, c.y + d * 0.04, c.z + Math.cos(a) * d);
+      cam.lookAt(c);
+      cam.updateMatrixWorld();
+      r.render(this.scene, cam);
+      const cv = document.createElement('canvas');
+      cv.width = w; cv.height = h;
+      cv.getContext('2d').drawImage(r.domElement, 0, 0, w, h);
+      out.push(cv);
+    }
+    this.group.rotation.y = rot;
+    r.setPixelRatio(oldPR);
+    this.resize();
+    this.needs = true;
+    return out;
+  }
+
+  snapshot(scale = 2) {
+    const r = this.renderer;
+    const old = r.getPixelRatio();
+    r.setPixelRatio(scale);
+    r.setSize(this.container.clientWidth, this.container.clientHeight, false);
+    r.render(this.scene, this.camera);
+    const url = r.domElement.toDataURL('image/png');
+    r.setPixelRatio(old);
+    this.resize();
+    return url;
+  }
+}
+
+function makeHanger(curvePts) {
+  const g = new THREE.Group();
+  const pts = curvePts.map((p) => new THREE.Vector3(p[0], p[1] + 0.2, p[2]));
+  const curve = new THREE.CatmullRomCurve3(pts);
+  const tube = new THREE.TubeGeometry(curve, 120, 0.75, 16, false);
+  // flatten the tube in z near the ends (hanger shoulders are wider)
+  const pos = tube.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const k = 1 + 1.3 * Math.min(1, Math.abs(x) / 20);
+    pos.setZ(i, pos.getZ(i) * k);
+  }
+  tube.computeVertexNormals();
+  const mat = new THREE.MeshPhysicalMaterial({ color: 0xf1f1ef, roughness: 0.38, clearcoat: 0.4, clearcoatRoughness: 0.3, name: 'hangerBody' });
+  g.add(new THREE.Mesh(tube, mat));
+  const top = curvePts.reduce((a, b) => (b[1] > a[1] ? b : a));
+  // neck and hook (metal)
+  const metal = new THREE.MeshPhysicalMaterial({ color: 0xbfc2c4, metalness: 1, roughness: 0.25, name: 'hangerHook' });
+  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 4.2, 12), metal);
+  stem.position.set(0, top[1] + 2.4, 0);
+  g.add(stem);
+  const hook = new THREE.Mesh(new THREE.TorusGeometry(2.4, 0.22, 10, 48, Math.PI * 1.35), metal);
+  hook.position.set(-2.4, top[1] + 4.4, 0);
+  hook.rotation.z = -0.2;
+  g.add(hook);
+  const cap = new THREE.Mesh(new THREE.SphereGeometry(0.28, 12, 8), metal);
+  cap.position.set(-2.4 + Math.cos(Math.PI * 1.35 - 0.2) * 2.4, top[1] + 4.4 + Math.sin(Math.PI * 1.35 - 0.2) * 2.4, 0);
+  g.add(cap);
+  g.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+  return g;
+}

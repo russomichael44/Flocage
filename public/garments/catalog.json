@@ -1,0 +1,197 @@
+[
+ {
+  "id": "tee-flat",
+  "name": {
+   "fr": "T-shirt à plat",
+   "en": "T-shirt Flat"
+  },
+  "cut": {
+   "fr": "Homme col rond",
+   "en": "Men's crew neck"
+  },
+  "family": "tee",
+  "pose": "flat"
+ },
+ {
+  "id": "tee-body",
+  "name": {
+   "fr": "T-shirt porté",
+   "en": "T-shirt On body"
+  },
+  "cut": {
+   "fr": "Homme col rond",
+   "en": "Men's crew neck"
+  },
+  "family": "tee",
+  "pose": "body"
+ },
+ {
+  "id": "tee-women-flat",
+  "name": {
+   "fr": "T-shirt à plat",
+   "en": "T-shirt Flat"
+  },
+  "cut": {
+   "fr": "Femme col rond",
+   "en": "Women's crew neck"
+  },
+  "family": "tee",
+  "pose": "flat"
+ },
+ {
+  "id": "tee-women-body",
+  "name": {
+   "fr": "T-shirt porté",
+   "en": "T-shirt On body"
+  },
+  "cut": {
+   "fr": "Femme col rond",
+   "en": "Women's crew neck"
+  },
+  "family": "tee",
+  "pose": "body"
+ },
+ {
+  "id": "tee-oversize-flat",
+  "name": {
+   "fr": "T-shirt à plat",
+   "en": "T-shirt Flat"
+  },
+  "cut": {
+   "fr": "Oversize col rond",
+   "en": "Oversize crew neck"
+  },
+  "family": "tee",
+  "pose": "flat"
+ },
+ {
+  "id": "tee-oversize-body",
+  "name": {
+   "fr": "T-shirt porté",
+   "en": "T-shirt On body"
+  },
+  "cut": {
+   "fr": "Oversize col rond",
+   "en": "Oversize crew neck"
+  },
+  "family": "tee",
+  "pose": "body"
+ },
+ {
+  "id": "tee-vneck-flat",
+  "name": {
+   "fr": "T-shirt à plat",
+   "en": "T-shirt Flat"
+  },
+  "cut": {
+   "fr": "Homme col V",
+   "en": "Men's V-neck"
+  },
+  "family": "tee",
+  "pose": "flat"
+ },
+ {
+  "id": "tee-vneck-body",
+  "name": {
+   "fr": "T-shirt porté",
+   "en": "T-shirt On body"
+  },
+  "cut": {
+   "fr": "Homme col V",
+   "en": "Men's V-neck"
+  },
+  "family": "tee",
+  "pose": "body"
+ },
+ {
+  "id": "longsleeve-flat",
+  "name": {
+   "fr": "Manches longues à plat",
+   "en": "Long sleeve Flat"
+  },
+  "cut": {
+   "fr": "Homme col rond",
+   "en": "Men's crew neck"
+  },
+  "family": "longsleeve",
+  "pose": "flat"
+ },
+ {
+  "id": "longsleeve-body",
+  "name": {
+   "fr": "Manches longues porté",
+   "en": "Long sleeve On body"
+  },
+  "cut": {
+   "fr": "Homme col rond",
+   "en": "Men's crew neck"
+  },
+  "family": "longsleeve",
+  "pose": "body"
+ },
+ {
+  "id": "longsleeve-relaxed-body",
+  "name": {
+   "fr": "Manches longues ample porté",
+   "en": "Relaxed long sleeve On body"
+  },
+  "cut": {
+   "fr": "Coupe ample",
+   "en": "Relaxed fit"
+  },
+  "family": "longsleeve",
+  "pose": "body"
+ },
+ {
+  "id": "jersey-body",
+  "name": {
+   "fr": "Maillot sport porté",
+   "en": "Sport jersey On body"
+  },
+  "cut": {
+   "fr": "Côtés en maille filet",
+   "en": "Mesh side panels"
+  },
+  "family": "jersey",
+  "pose": "body"
+ },
+ {
+  "id": "jersey-down-body",
+  "name": {
+   "fr": "Maillot sport bras baissés",
+   "en": "Sport jersey Arms down"
+  },
+  "cut": {
+   "fr": "Côtés en maille filet",
+   "en": "Mesh side panels"
+  },
+  "family": "jersey",
+  "pose": "body"
+ },
+ {
+  "id": "sweat-body",
+  "name": {
+   "fr": "Sweat col rond porté",
+   "en": "Crewneck sweatshirt On body"
+  },
+  "cut": {
+   "fr": "Molleton",
+   "en": "Fleece"
+  },
+  "family": "sweat",
+  "pose": "body"
+ },
+ {
+  "id": "sweat-flat",
+  "name": {
+   "fr": "Sweat col rond à plat",
+   "en": "Crewneck sweatshirt Flat"
+  },
+  "cut": {
+   "fr": "Molleton",
+   "en": "Fleece"
+  },
+  "family": "sweat",
+  "pose": "flat"
+ }
+]
