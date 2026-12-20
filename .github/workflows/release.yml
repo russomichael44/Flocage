@@ -38,6 +38,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+          cache: gradle
       - name: Optional release keystore (repository secrets)
         if: env.KEYSTORE_B64 != ''
         run: |
@@ -56,7 +57,13 @@ jobs:
           export APP_VERSION_NAME="$VERSION"
           export APP_VERSION_CODE=$(( $(echo "$VERSION" | awk -F. '{print $1*10000 + $2*100 + $3}') ))
           chmod +x gradlew
-          ./gradlew --no-daemon assembleRelease
+          # Maven Central sometimes answers 429 (too many requests): retry with a pause before giving up
+          for attempt in 1 2 3 4; do
+            if ./gradlew --no-daemon assembleRelease; then break; fi
+            if [ "$attempt" = 4 ]; then exit 1; fi
+            echo "Gradle build failed (attempt $attempt), retrying in $((attempt * 45)) s"
+            sleep $((attempt * 45))
+          done
           mkdir -p ../out
           cp app/build/outputs/apk/release/app-release.apk "../out/FlocageStudio-$VERSION.apk"
       - uses: actions/upload-artifact@v4
