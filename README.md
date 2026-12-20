@@ -4,6 +4,8 @@ Logiciel de conception de vêtements imprimés, formule **Ultra** : patron de co
 
 Téléchargements : voir l'onglet **Releases** (installateur Windows `.exe`, version portable `.exe`, application Android `.apk`).
 
+![Les 7 produits](docs/catalogue-7-produits.png)
+
 ## Fonctions
 - **7 produits simulés** : t-shirt manches courtes, t-shirt manches longues, polo manches longues, polo manches courtes, doudoune sans manches, tote bag, casquette 6 panneaux. Chaque article est cousu et drapé par un simulateur de tissu (`tools/sim`) à partir de vrais patrons : les coordonnées du patron servent d'UV, donc ce qui est placé sur le patron tombe exactement au bon endroit sur l'article.
 - **Finitions en volume** : boutons du polo (col, patte de boutonnage), fermeture à glissière de la doudoune (ruban, dents, curseur), bouton de calotte et boucle de la casquette, surpiqûres, matelassage, biais, boutonnières, œillets.
