@@ -1,29 +1,36 @@
-// Exports: catalogue render (path traced), turntable video, print files ZIP (300 DPI PNG + SVG + spec sheet),
-// spec sheet PDF, sublimation panels ZIP.
+// Exports: the 360° turntable video, a PDF of product photos (the user picks the views) and the Illustrator mockup
+// (real-size SVG: pattern pieces as guides, the flock artwork as vectors, one named group per placement).
 import * as THREE from 'three';
-import JSZip from 'jszip';
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import { store } from './state.js';
 import { t, tr, getLang } from './i18n.js';
-import { h, modal, seg, slider, toast, progressBar } from './ui.js';
-import { saveBlob, canvasToBlob, pngWithDpi, isAndroid } from './platform.js';
+import { h, modal, seg, toast, progressBar } from './ui.js';
+import { saveBlob, canvasToBlob, isAndroid } from './platform.js';
 import { CatalogueRenderer } from './pathtrace.js';
-import { layerInstances, drawLayerAt, fabricStyle, piecePath, hexToRgb } from './atlas.js';
-import { imageReady, ensureImages, makeCanvas, shapePath } from './layers.js';
-import { svgForPlacement } from './svgexport.js';
+import { layerInstances } from './atlas.js';
+import { renderLayer, imageReady } from './layers.js';
+import { layerSvg, vectorCapable } from './svgexport.js';
 
 const PPC300 = 300 / 2.54;
+// the workshop's logo (PANO sign'service) signs the photos PDF and the 360° video
+const LOGO_URL = (import.meta.env?.BASE_URL ?? './') + 'brand/pano-logo.png';
+let logoImg = null;
+const logoImage = () => (logoImg ||= new Promise((res) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => res(null); im.src = LOGO_URL; }));
+const logoBytes = () => fetch(LOGO_URL).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null);
 const slug = (s) => String(s || 'flocage').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '').toLowerCase() || 'flocage';
 const projectSlug = (app) => slug(store.project.name || tr(app.entry?.name) || 'flocage');
-const f1 = (v) => (Math.round(v * 10) / 10).toFixed(1);
+const f1 = (v) => { const s = (Math.round(v * 10) / 10).toFixed(1); return getLang() === 'fr' ? s.replace('.', ',') : s; };
+const nn = (v) => (Math.round(v * 1000) / 1000).toString();
+const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+// pdf-lib's standard fonts only encode Latin-1
+const latin = (s) => String(s).replace(/[’‘]/g, "'").replace(/[“”]/g, '"').replace(/[–—]/g, '-').replace(/[^\x20-\xff]/g, '');
 
 // ------------------------------------------------------------------------------------------------- placements
-// one placement = everything printed on one piece side; bbox in pattern cm (y up), clipped to the piece
+// one placement = everything printed on one side of one piece; bbox in pattern cm (y up), clipped to the piece
 export function placements(app) {
   const meta = app.g.meta;
-  const inst = layerInstances(meta, store.project.layers);
   const groups = new Map();
-  for (const it of inst) {
+  for (const it of layerInstances(meta, store.project.layers)) {
     const k = it.piece + '|' + it.side;
     if (!groups.has(k)) groups.set(k, []);
     groups.get(k).push(it);
@@ -31,8 +38,7 @@ export function placements(app) {
   const out = [];
   for (const [k, items] of groups) {
     const [pid, side] = k.split('|');
-    const pi = meta.pieces.findIndex((p) => p.id === pid);
-    const pc = meta.pieces[pi];
+    const pc = meta.pieces.find((p) => p.id === pid);
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const it of items) {
       const a = (-it.rot * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
@@ -44,371 +50,306 @@ export function placements(app) {
     }
     x0 = Math.max(x0, pc.bbox[0]); x1 = Math.min(x1, pc.bbox[2]); y0 = Math.max(y0, pc.bbox[1]); y1 = Math.min(y1, pc.bbox[3]);
     if (x1 - x0 < 0.05 || y1 - y0 < 0.05) continue;
-    out.push({ pid, side, pi, pc, items, bbox: [x0, y0, x1, y1], w: x1 - x0, h: y1 - y0, name: app.editor.pieceLabel(pc) });
+    out.push({ pid, side, pc, items, bbox: [x0, y0, x1, y1], w: x1 - x0, h: y1 - y0, name: app.editor.pieceLabel(pc) });
   }
-  const order = ['front', 'back', 'sleeveP', 'sleeveN'];
-  out.sort((a, b) => (order.indexOf(a.pid) + 10) % 14 - (order.indexOf(b.pid) + 10) % 14 || (a.side > b.side ? 1 : -1));
+  const order = meta.pieces.map((p) => p.id);
+  out.sort((a, b) => order.indexOf(a.pid) - order.indexOf(b.pid) || (a.side > b.side ? 1 : -1));
   return out;
 }
 
-// reference size of the garment: front width at the chest, measured flat (cm)
-export function frontWidth(meta) {
-  if (meta.refWidth) return meta.refWidth; // vest: chest, tote: bag width, cap: the two front panels at the base
-  const pc = meta.pieces.find((p) => p.id === 'front');
-  if (!pc) return 50;
-  const side = pc.segments.find((s) => s.name === 'sideP');
-  const y = side ? Math.max(...side.pts.map((p) => p[1])) - 2.5 : (pc.bbox[1] + pc.bbox[3]) / 2;
-  // width of the outline at height y
-  const xs = [];
-  const o = pc.outline;
-  for (let i = 0; i < o.length; i++) {
-    const a = o[i], b = o[(i + 1) % o.length];
-    if ((a[1] - y) * (b[1] - y) <= 0 && a[1] !== b[1]) xs.push(a[0] + ((y - a[1]) / (b[1] - a[1])) * (b[0] - a[0]));
-  }
-  return xs.length >= 2 ? Math.max(...xs) - Math.min(...xs) : pc.bbox[2] - pc.bbox[0];
-}
+// --------------------------------------------------------------------------------------------- photos (PDF)
+// views offered for the photos (angles: viewer3d.js VIEW_ANGLES)
+const PHOTO_VIEWS = ['front', 'threequarter', 'side', 'back', 'threequarterR', 'sideR'];
 
-function renderPlacement(app, P, ppc) {
-  const [x0, , , y1] = P.bbox;
-  const W = Math.max(1, Math.round(P.w * ppc)), H = Math.max(1, Math.round(P.h * ppc));
-  const c = makeCanvas(W, H);
-  const ctx = c.getContext('2d');
-  const L = { scale: ppc, rects: app.g.meta.pieces.map(() => ({ x: 0, y: 0, x0, y1 })) };
-  const layers = store.project.layers;
-  // stacking order follows the layer list
-  const items = P.items.slice().sort((a, b) => layers.indexOf(a.l) - layers.indexOf(b.l));
-  for (const it of items) drawLayerAt(ctx, L, P.pi, P.pc, it.l, it.cx, it.cy, it.rot, ppc);
-  return c;
-}
-
-export function dpiOf(l, k = 1) {
-  if (l.type !== 'image' || l.vector) return Infinity;
-  const im = imageReady.get(l.processed || l.asset);
-  const px = (im?.naturalWidth || l.natW) * ((l.crop?.x1 ?? 1) - (l.crop?.x0 ?? 0));
-  return px / ((l.w * k) / 2.54);
-}
-
-const neckCentreY = (pc) => {
-  const n = pc.segments.find((s) => s.name === 'neck');
-  if (!n) return null;
-  return n.pts.reduce((m, p) => (Math.abs(p[0]) < Math.abs(m[0]) ? p : m), n.pts[0])[1];
-};
-
-// --------------------------------------------------------------------------------------------- spec sheet PDF
-export async function specSheetPdf(app, k = 1) {
-  const pdf = await PDFDocument.create();
-  const font = await pdf.embedFont(StandardFonts.Helvetica);
-  const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
-  const A4 = [595.28, 841.89];
-  const unit = store.project.units === 'in' ? 'in' : 'cm';
-  const U = (cm) => (unit === 'in' ? (cm / 2.54).toFixed(2) : f1(cm));
-  const meta = app.g.meta;
-  const P = placements(app);
-  let page = pdf.addPage(A4);
-  const M = 40;
-  let y = A4[1] - M;
-  const txt = (s, x, yy, size = 10, f = font, color = rgb(0.1, 0.1, 0.1)) => page.drawText(String(s).replace(/[^\x20-\xff]/g, ''), { x, y: yy, size, font: f, color });
-  const name = store.project.name || t('untitled');
-  txt('Flocage Studio', M, y, 9, bold, rgb(0.25, 0.56, 0.41));
-  txt(getLang() === 'fr' ? 'FICHE TECHNIQUE' : 'SPEC SHEET', A4[0] - M - 110, y, 9, bold, rgb(0.4, 0.4, 0.4));
-  y -= 26;
-  txt(name, M, y, 20, bold);
-  y -= 18;
-  txt(`${tr(app.entry.name)} · ${tr(app.entry.cut)}`, M, y, 11, font, rgb(0.35, 0.35, 0.35));
-  y -= 14;
-  const f = store.project.fabric;
-  const fabricDesc = f.mode === 'gradient' ? `${t('gradient')} ${f.stops.map((s) => s.color).join(' > ')}` : f.color.toUpperCase();
-  txt(`${t('fabric')}: ${fabricDesc} · ${t('material')}: ${t('mats.' + store.project.appearance.material)}${k !== 1 ? ` · ${t('differentSize')}: ×${k.toFixed(3)}` : ''}`, M, y, 9, font, rgb(0.35, 0.35, 0.35));
-  y -= 10;
-  txt(new Date().toLocaleDateString(getLang() === 'fr' ? 'fr-FR' : 'en-GB'), M, y - 10, 8, font, rgb(0.5, 0.5, 0.5));
-  // 3D views front + back
-  y -= 24;
-  try {
-    const shots = app.viewer.renderViews(['front', 'back'], 700, 820);
-    const imgW = (A4[0] - M * 2 - 16) / 2, imgH = imgW * (820 / 700);
-    for (let i = 0; i < shots.length; i++) {
-      const bytes = await (await canvasToBlob(shots[i], 'image/jpeg', 0.9)).arrayBuffer();
-      const im = await pdf.embedJpg(bytes);
-      page.drawImage(im, { x: M + i * (imgW + 16), y: y - imgH, width: imgW, height: imgH });
-      txt(t(i ? 'back' : 'front'), M + i * (imgW + 16), y - imgH - 12, 9, bold, rgb(0.4, 0.4, 0.4));
-    }
-    y -= imgH + 30;
-  } catch (e) { console.warn(e); }
-  // placements
-  const newPage = () => { page = pdf.addPage(A4); y = A4[1] - M; };
-  txt(getLang() === 'fr' ? 'Impressions' : 'Prints', M, y, 14, bold);
-  y -= 8;
-  if (!P.length) { y -= 16; txt(t('noLayers'), M, y, 10); }
-  for (const p of P) {
-    const boxH = 150;
-    if (y - boxH - 20 < M) newPage();
-    y -= 16;
-    page.drawLine({ start: { x: M, y }, end: { x: A4[0] - M, y }, thickness: 0.5, color: rgb(0.85, 0.85, 0.85) });
-    y -= 18;
-    txt(`${p.name} · ${t(p.side)}`, M, y, 12, bold);
-    const pc = p.pc;
-    const cxPiece = (pc.bbox[0] + pc.bbox[2]) / 2;
-    const fromCentre = ((p.bbox[0] + p.bbox[2]) / 2 - cxPiece) * k;
-    const fromTop = (pc.bbox[3] - p.bbox[3]) * k;
-    const nc = neckCentreY(pc);
-    const fr = getLang() === 'fr';
-    // the high point shoulder is the reference on the body pieces of tops; elsewhere the top of the piece
-    const hps = (!meta.kind || meta.kind === 'top' || meta.kind === 'vest') && ['front', 'back', 'frontP', 'frontN'].includes(p.pid);
-    const lines = [
-      `${t('size')}: ${U(p.w * k)} x ${U(p.h * k)} ${unit}`,
-      `${fr ? 'Haut de l’impression' : 'Top of print'}: ${U(fromTop)} ${unit} ${hps ? (fr ? 'sous le point haut épaule (HPS)' : 'below high point shoulder (HPS)') : (fr ? 'depuis le haut de la pièce' : 'from the top of the piece')}`,
-      nc !== null && (p.pid === 'front' || p.pid === 'back') ? `${getLang() === 'fr' ? 'Sous l’encolure (milieu)' : 'Below neckline (centre)'}: ${U((nc - p.bbox[3]) * k)} ${unit}` : null,
-      `${getLang() === 'fr' ? 'Centre horizontal' : 'Horizontal centre'}: ${Math.abs(fromCentre) < 0.05 ? (getLang() === 'fr' ? 'centré' : 'centred') : `${U(Math.abs(fromCentre))} ${unit} ${fromCentre > 0 ? (getLang() === 'fr' ? 'vers la droite (vu de face)' : 'to the right (as seen)') : (getLang() === 'fr' ? 'vers la gauche (vu de face)' : 'to the left (as seen)')}`}`,
-      `${t('layers')}: ${p.items.map((it) => it.l.name || it.l.type).join(', ')}`,
-      ...p.items.filter((it) => it.l.type === 'image' && !it.l.vector).map((it) => `${it.l.name}: ${Math.round(dpiOf(it.l, k))} DPI`),
-    ].filter(Boolean);
-    let ty = y - 18;
-    for (const ln of lines) { txt(ln, M, ty, 9); ty -= 13; }
-    // diagram: piece outline + print box
-    const dW = 170, dH = boxH - 10;
-    const pw = pc.bbox[2] - pc.bbox[0], ph = pc.bbox[3] - pc.bbox[1];
-    const sc = Math.min(dW / pw, dH / ph);
-    const ox = A4[0] - M - dW + (dW - pw * sc) / 2, oy = y - 8 - dH + (dH - ph * sc) / 2;
-    const X = (x) => ox + (x - pc.bbox[0]) * sc, Y = (yy) => oy + (yy - pc.bbox[1]) * sc;
-    const path = pc.outline.map(([x, yy], i) => `${i ? 'L' : 'M'}${X(x).toFixed(1)} ${(A4[1] - Y(yy)).toFixed(1)}`).join(' ') + ' Z';
-    page.drawSvgPath(path, { x: 0, y: A4[1], borderColor: rgb(0.45, 0.45, 0.45), borderWidth: 0.8, color: rgb(...hexToRgb(f.color).map((v) => 0.55 + (v / 255) * 0.45)) });
-    // print artwork thumbnail
+export function exportPhotos(app) {
+  const viewer = app.viewer;
+  const o = { views: new Set(['front', 'back']), perPage: 2, quality: 'standard' };
+  let job = null, cancelled = false, busy = false;
+  const m = modal(t('exportPhotos'), { wide: true, onClose: () => { cancelled = true; job?.cancel(); } });
+  const go = h('button.btn.primary', {}, t('createPdf'));
+  const count = h('div.muted', { style: { marginTop: '8px' } });
+  const refresh = () => {
+    count.textContent = t('photosSelected').replace('{n}', o.views.size);
+    go.disabled = busy || !o.views.size;
+  };
+  // every view as a thumbnail: a click puts it in or takes it out of the PDF
+  const thumbs = viewer.renderViews(PHOTO_VIEWS, 300, 360);
+  const grid = h('div.view-pick');
+  PHOTO_VIEWS.forEach((v, i) => {
+    const card = h('button.view-card' + (o.views.has(v) ? '.on' : ''), { type: 'button' },
+      h('img', { src: thumbs[i].toDataURL('image/jpeg', 0.85), alt: '' }), h('span', {}, t('views.' + v)));
+    card.onclick = () => {
+      if (busy) return;
+      if (o.views.has(v)) o.views.delete(v); else o.views.add(v);
+      card.classList.toggle('on', o.views.has(v));
+      refresh();
+    };
+    grid.append(card);
+  });
+  const bar = progressBar();
+  const info = h('div.muted', { style: { marginTop: '8px' } });
+  m.body.append(h('div.render-cols', {},
+    h('div', {}, h('div.muted', { style: { marginBottom: '8px' } }, t('choosePhotos')), grid),
+    h('div', {},
+      h('div.row', {}, h('label', {}, t('photosPerPage'))),
+      seg([[1, '1'], [2, '2'], [4, '4']], o.perPage, (v) => { o.perPage = v; }),
+      h('div.row', {}, h('label', {}, t('quality'))),
+      seg([['standard', t('qStandard')], ['photo', t('qPhoto')]], o.quality, (v) => { o.quality = v; }),
+      count, bar, info)));
+  refresh();
+  go.onclick = async () => {
+    busy = true; cancelled = false; refresh();
     try {
-      const pcan = renderPlacement(app, p, Math.min(30, 600 / Math.max(p.w, p.h)));
-      const png = await pdf.embedPng(await (await canvasToBlob(pcan)).arrayBuffer());
-      page.drawImage(png, { x: X(p.bbox[0]), y: Y(p.bbox[1]), width: p.w * sc, height: p.h * sc });
-    } catch (e) { console.warn(e); }
-    page.drawRectangle({ x: X(p.bbox[0]), y: Y(p.bbox[1]), width: p.w * sc, height: p.h * sc, borderColor: rgb(0.25, 0.56, 0.41), borderWidth: 0.8, borderDashArray: [3, 2] });
-    y -= boxH;
+      const views = PHOTO_VIEWS.filter((v) => o.views.has(v));
+      const bytes = await photosPdf(app, views, o, (f, msg) => { bar.set(f); info.textContent = msg; }, () => cancelled, (j) => { job = j; });
+      if (bytes) {
+        await saveBlob(new Blob([bytes], { type: 'application/pdf' }), `${projectSlug(app)}-photos.pdf`);
+        info.textContent = t('done');
+        toast(t('fileSaved'));
+      }
+    } catch (e) { console.error(e); toast(t('error') + ': ' + e.message); info.textContent = String(e.message || e); }
+    job = null; busy = false; refresh();
+  };
+  m.foot.append(go);
+}
+
+async function photosPdf(app, views, o, onProgress, isCancelled, setJob) {
+  const viewer = app.viewer;
+  // page: 1 photo portrait, 2 side by side on landscape, 4 in a grid on portrait
+  const portrait = o.perPage !== 2;
+  const PW = portrait ? 595.28 : 841.89, PH = portrait ? 841.89 : 595.28;
+  const M = 36, head = 66, foot = 22, gap = 14, cap = 18;
+  const cols = o.perPage === 1 ? 1 : 2, rows = o.perPage === 4 ? 2 : 1;
+  const cw = (PW - 2 * M - gap * (cols - 1)) / cols;
+  const ch = (PH - 2 * M - head - foot - gap * (rows - 1)) / rows - cap;
+  const k = Math.min(2.8, 2400 / Math.max(cw, ch)); // ≈ 200 dpi
+  const W = Math.round(cw * k), H = Math.round(ch * k);
+  // renders
+  const shots = [];
+  const saved = { rot: viewer.group.rotation.y, pos: viewer.camera.position.clone(), target: viewer.controls.target.clone(), view: viewer.view, turn: viewer.turntable };
+  viewer.turntable = false;
+  try {
+    for (const [i, v] of views.entries()) {
+      if (isCancelled()) return null;
+      const label = t('views.' + v);
+      let c;
+      if (o.quality === 'photo') {
+        viewer.setView(v, false);
+        const job = new CatalogueRenderer();
+        setJob(job);
+        c = await job.render(viewer, {
+          width: W, height: H, samples: isAndroid() ? 96 : 220, textureSize: 2048,
+          onProgress: (s, tot) => onProgress((i + s / tot) / views.length, `${label} · ${Math.floor(s)} / ${tot} ${t('samples')}`),
+        });
+        if (!c) return null;
+      } else {
+        onProgress(i / views.length, label);
+        await new Promise((r) => setTimeout(r, 0));
+        c = viewer.renderViews([v], W, H)[0];
+      }
+      shots.push(c);
+    }
+  } finally {
+    viewer.group.rotation.y = saved.rot;
+    viewer.camera.position.copy(saved.pos);
+    viewer.controls.target.copy(saved.target);
+    viewer.controls.update();
+    viewer.view = saved.view;
+    viewer.turntable = saved.turn;
+    viewer.requestRender();
   }
-  // footer
-  pdf.getPages().forEach((pg, i, arr) => pg.drawText(`${name} · ${i + 1}/${arr.length}`, { x: M, y: 22, size: 8, font, color: rgb(0.55, 0.55, 0.55) }));
+  onProgress(1, t('working'));
+  const pdf = await PDFDocument.create();
+  pdf.setTitle(latin(store.project.name || tr(app.entry.name)));
+  pdf.setCreator('Flocage Studio');
+  const font = await pdf.embedFont(StandardFonts.Helvetica), bold = await pdf.embedFont(StandardFonts.HelveticaBold);
+  const name = store.project.name || t('untitled');
+  const f = store.project.fabric;
+  const colour = f.mode === 'gradient' ? f.stops.map((s) => s.color.toUpperCase()).join(' > ') : f.color.toUpperCase();
+  const sub = `${tr(app.entry.name)} · ${t('fabric')} ${colour} · ${t('mats.' + store.project.appearance.material)}`;
+  const date = new Date().toLocaleDateString(getLang() === 'fr' ? 'fr-FR' : 'en-GB');
+  const grey = (v) => rgb(v, v, v);
+  const lb = await logoBytes();
+  const logo = lb ? await pdf.embedPng(lb) : null;
+  const pages = Math.ceil(shots.length / o.perPage);
+  for (let p = 0; p < pages; p++) {
+    const page = pdf.addPage([PW, PH]);
+    const txt = (s, x, y, size, fnt = font, color = grey(0.12)) => page.drawText(latin(s), { x, y, size, font: fnt, color });
+    const right = (s, x, y, size, fnt = font, color) => txt(s, x - fnt.widthOfTextAtSize(latin(s), size), y, size, fnt, color);
+    const top = PH - M;
+    // logo on the left of the title block
+    const L = 48, tx = logo ? M + L + 12 : M;
+    if (logo) page.drawImage(logo, { x: M, y: top - L, width: L, height: L });
+    right(date, PW - M, top - 8, 8, font, grey(0.5));
+    txt(name, tx, top - 22, 17, bold);
+    txt(sub, tx, top - 39, 9, font, grey(0.4));
+    page.drawLine({ start: { x: M, y: top - head + 8 }, end: { x: PW - M, y: top - head + 8 }, thickness: 0.5, color: grey(0.85) });
+    for (let q = 0; q < o.perPage; q++) {
+      const idx = p * o.perPage + q;
+      if (idx >= shots.length) break;
+      const x = M + (q % cols) * (cw + gap);
+      const yTop = top - head - Math.floor(q / cols) * (ch + cap + gap);
+      const jpg = await pdf.embedJpg(await (await canvasToBlob(shots[idx], 'image/jpeg', 0.92)).arrayBuffer());
+      page.drawImage(jpg, { x, y: yTop - ch, width: cw, height: ch });
+      const label = latin(t('views.' + views[idx]));
+      txt(label, x + cw / 2 - font.widthOfTextAtSize(label, 9.5) / 2, yTop - ch - 13, 9.5, font, grey(0.3));
+    }
+    right(`${p + 1} / ${pages}`, PW - M, M - 6, 8, font, grey(0.55));
+  }
   return pdf.save();
 }
 
-export async function exportSpecSheet(app) {
-  await ensureImages(store.project.layers);
-  const bytes = await specSheetPdf(app);
-  await saveBlob(new Blob([bytes], { type: 'application/pdf' }), `${projectSlug(app)}-spec-sheet.pdf`);
-  toast(t('fileSaved'));
-}
-
-// --------------------------------------------------------------------------------------------- print files ZIP
-export function exportPrintFiles(app) {
-  const m = modal(t('exportPrint'), { wide: false });
-  const ref = frontWidth(app.g.meta);
-  const o = { different: false, width: ref, unit: 'cm', type: 'original' };
-  const sizeBox = h('div');
-  const dpiBox = h('div.dpi-list');
-  const k = () => (o.different ? (o.unit === 'in' ? o.width * 2.54 : o.width) / ref : 1);
-  const refresh = () => {
-    sizeBox.replaceChildren();
-    if (o.different) {
-      const inp = h('input.input', { type: 'number', step: 0.1, value: (o.unit === 'in' ? o.width / 2.54 : o.width).toFixed(1), style: { width: '120px' } });
-      inp.addEventListener('input', () => { const v = parseFloat(inp.value); if (v > 5) { o.width = o.unit === 'in' ? v * 2.54 : v; drawDpi(); } });
-      sizeBox.append(h('div.row', {}, h('label', {}, t('refWidth.' + (app.g.meta.kind || 'top'))), inp, seg([['cm', 'cm'], ['in', 'in']], o.unit, (v) => { o.unit = v; refresh(); })),
-        h('div.muted', { style: { fontSize: '11px' } }, `${t('differentSize')} · ${tr(app.entry.name)}: ${f1(ref)} cm`));
-    }
-    drawDpi();
-  };
+// ------------------------------------------------------------------------------------- Illustrator mockup (SVG)
+export function exportMockup(app) {
+  const o = { pattern: true, dims: true, views: true };
+  const m = modal(t('exportMockup'), { wide: true });
+  const preview = h('div.render-preview.mock-preview', { style: { minHeight: '320px' } });
   const P = placements(app);
-  const drawDpi = () => {
-    dpiBox.replaceChildren(h('b', {}, t('dpiCheck')));
-    if (!P.length) dpiBox.append(h('div.empty', {}, t('noLayers')));
-    for (const p of P) {
-      dpiBox.append(h('div.dpi-item', {}, h('span', {}, `${p.name} · ${t(p.side)}`), h('span', {}, `${f1(p.w * k())} × ${f1(p.h * k())} cm`)));
-      for (const it of p.items) {
-        if (it.wrapped) continue;
-        const d = dpiOf(it.l, k());
-        if (d === Infinity) continue;
-        dpiBox.append(h('div.dpi-item', {}, h('span', {}, `   ${it.l.name}`), h('span', { class: d >= 150 ? 'ok' : 'bad' }, `${Math.round(d)} DPI · ${d >= 150 ? t('okDpi') : t('lowDpi')}`)));
-      }
-    }
-  };
-  const diff = h('input', { type: 'checkbox' });
-  diff.addEventListener('change', () => { o.different = diff.checked; refresh(); });
-  m.body.append(
-    h('p.muted', {}, t('exportPrintSub')),
-    h('label.check', {}, diff, t('differentSize')),
-    sizeBox,
-    h('div.row', {}, h('label', {}, t('fileType')), seg([['original', t('original')], ['png', t('pngOnly')]], o.type, (v) => { o.type = v; })),
-    dpiBox,
-  );
-  refresh();
-  const bar = progressBar();
-  const go = h('button.btn.primary', { disabled: !P.length }, t('download'));
-  go.onclick = async () => {
-    go.disabled = true;
-    m.body.append(bar);
-    try {
-      await ensureImages(store.project.layers);
-      const zip = new JSZip();
-      const kk = k();
-      let i = 0;
-      for (const p of P) {
-        const base = `${slug(p.pid === 'sleeveP' ? 'left-sleeve' : p.pid === 'sleeveN' ? 'right-sleeve' : p.pid)}${p.side === 'inside' ? '-inside' : ''}_${f1(p.w * kk)}x${f1(p.h * kk)}cm`;
-        const c = renderPlacement(app, p, PPC300 * kk);
-        zip.file(`${base}.png`, await pngWithDpi(c, 300));
-        if (o.type === 'original') {
-          const svg = await svgForPlacement(app, p, kk);
-          if (svg) zip.file(`${base}.svg`, svg);
-        }
-        bar.set(++i / (P.length + 1));
-        await new Promise((r) => setTimeout(r, 0));
-      }
-      zip.file(`${projectSlug(app)}-spec-sheet.pdf`, await specSheetPdf(app, kk));
-      bar.set(1);
-      const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 3 } });
-      await saveBlob(blob, `${projectSlug(app)}-print-files.zip`);
-      toast(t('exportsDone'));
-      m.close();
-    } catch (e) { console.error(e); toast(t('error') + ': ' + e.message); go.disabled = false; }
-  };
-  m.foot.append(go);
-}
-
-// ------------------------------------------------------------------------------------------ sublimation panels
-export function exportSublimation(app) {
-  const m = modal(t('exportSublim'));
-  const o = { bleed: 10, cut: true, mirror: false, dpi: isAndroid() ? 150 : 300 };
-  m.body.append(
-    h('p.muted', {}, t('exportSublimSub')),
-    h('div.row', {}, h('label', {}, t('bleed')), seg([[5, '5 mm'], [10, '10 mm'], [15, '15 mm']], o.bleed, (v) => { o.bleed = v; })),
-    h('div.row', {}, h('label', {}, t('dpi')), seg([[150, '150'], [200, '200'], [300, '300']], o.dpi, (v) => { o.dpi = v; })),
-    checkRow(t('cutLine'), o.cut, (v) => { o.cut = v; }),
-    checkRow(t('mirror'), o.mirror, (v) => { o.mirror = v; }),
-  );
-  const bar = progressBar();
-  const go = h('button.btn.primary', {}, t('download'));
-  go.onclick = async () => {
-    go.disabled = true; m.body.append(bar);
-    try {
-      await ensureImages(store.project.layers);
-      const zip = new JSZip();
-      const meta = app.g.meta;
-      const inst = layerInstances(meta, store.project.layers).filter((it) => it.side === 'outside');
-      const layers = store.project.layers;
-      let i = 0;
-      for (const [pi, pc] of meta.pieces.entries()) {
-        let dpi = o.dpi;
-        const pw = pc.bbox[2] - pc.bbox[0] + (o.bleed / 10) * 2, ph = pc.bbox[3] - pc.bbox[1] + (o.bleed / 10) * 2;
-        // keep within the canvas limits of the device
-        while ((pw * dpi) / 2.54 > 16000 || (ph * dpi) / 2.54 > 16000 || ((pw * ph * dpi * dpi) / 6.4516) > 2.2e8) dpi -= 25;
-        const ppc = dpi / 2.54, b = (o.bleed / 10) * ppc;
-        const W = Math.round(pw * ppc), H = Math.round(ph * ppc);
-        const c = makeCanvas(W, H);
-        const ctx = c.getContext('2d');
-        const L = { scale: ppc, rects: meta.pieces.map((p) => ({ x: b, y: b, x0: p.bbox[0], y1: p.bbox[3], w: (p.bbox[2] - p.bbox[0]) * ppc, h: (p.bbox[3] - p.bbox[1]) * ppc })) };
-        // background fabric (gradient follows the garment height)
-        ctx.fillStyle = fabricStyle(ctx, L, app.g, pi, store.project.fabric, false, true);
-        ctx.fillRect(0, 0, W, H);
-        for (const it of inst.filter((x) => x.piece === pc.id).sort((a, b2) => layers.indexOf(a.l) - layers.indexOf(b2.l))) drawLayerAt(ctx, L, pi, pc, it.l, it.cx, it.cy, it.rot, ppc, true);
-        // keep the piece + bleed only
-        const mask = makeCanvas(W, H), mc = mask.getContext('2d');
-        mc.fillStyle = '#000'; mc.strokeStyle = '#000'; mc.lineJoin = 'round'; mc.lineWidth = b * 2;
-        piecePath(mc, L, pi, pc.outline); mc.fill(); mc.stroke();
-        ctx.globalCompositeOperation = 'destination-in';
-        ctx.drawImage(mask, 0, 0);
-        ctx.globalCompositeOperation = 'source-over';
-        if (o.cut) {
-          ctx.setLineDash([0.4 * ppc, 0.25 * ppc]);
-          ctx.lineWidth = Math.max(2, 0.04 * ppc);
-          ctx.strokeStyle = '#ff2d55';
-          piecePath(ctx, L, pi, pc.outline); ctx.stroke();
-          ctx.setLineDash([]);
-        }
-        let out = c;
-        if (o.mirror) { out = makeCanvas(W, H); const oc = out.getContext('2d'); oc.translate(W, 0); oc.scale(-1, 1); oc.drawImage(c, 0, 0); }
-        const name = `${slug(pc.id === 'sleeveP' ? 'left-sleeve' : pc.id === 'sleeveN' ? 'right-sleeve' : pc.id)}_${f1(pw)}x${f1(ph)}cm_${dpi}dpi.png`;
-        zip.file(name, await pngWithDpi(out, dpi));
-        bar.set(++i / meta.pieces.length);
-        await new Promise((r) => setTimeout(r, 0));
-      }
-      const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 3 } });
-      await saveBlob(blob, `${projectSlug(app)}-sublimation.zip`);
-      toast(t('exportsDone'));
-      m.close();
-    } catch (e) { console.error(e); toast(t('error') + ': ' + e.message); go.disabled = false; }
-  };
-  m.foot.append(go);
-}
-
-function checkRow(label, value, onChange) {
-  const inp = h('input', { type: 'checkbox', checked: value });
-  inp.addEventListener('change', () => onChange(inp.checked));
-  return h('label.check', {}, inp, label);
-}
-
-// ------------------------------------------------------------------------------------------- catalogue render
-export function exportCatalogue(app) {
-  const m = modal(t('exportCatalogue'), { wide: true, onClose: () => job?.cancel() });
-  const big = !isAndroid();
-  const o = { ratio: '4:5', long: 2500, quality: 'good', format: 'png' };
-  const sizes = () => {
-    const [a, b] = o.ratio.split(':').map(Number);
-    return a >= b ? [o.long, Math.round((o.long * b) / a)] : [Math.round((o.long * a) / b), o.long];
-  };
-  const sizeLabel = h('div.muted');
-  const upd = () => { const [w, hh] = sizes(); sizeLabel.textContent = `${w} × ${hh} px${w === 2000 && hh === 2500 ? ' · ' + t('recommended') : ''}`; };
-  const preview = h('div.render-preview', { style: { minHeight: '320px' } });
-  const snap = app.viewer.snapshot(1);
-  preview.append(h('img', { src: snap }));
-  const info = h('div.muted', { style: { marginTop: '8px' } }, t('unlimited') + ' · ' + t('renderHere'));
-  const bar = progressBar();
-  const longs = big ? [[1600, '1600'], [2500, '2500'], [3840, '3840 (4K)']] : [[1600, '1600'], [2500, '2500']];
-  const side = h('div', {},
-    h('div.row', {}, h('label', {}, t('ratio'))),
-    seg([['4:5', '4:5'], ['1:1', '1:1'], ['3:4', '3:4'], ['9:16', '9:16'], ['16:9', '16:9']], o.ratio, (v) => { o.ratio = v; upd(); }),
-    h('div.row', {}, h('label', {}, 'px')),
-    seg(longs, o.long, (v) => { o.long = v; upd(); }),
-    sizeLabel,
-    h('div.row', {}, h('label', {}, t('quality')), seg([['good', t('good')], ['max', t('max')]], o.quality, (v) => { o.quality = v; })),
-    h('div.row', {}, h('label', {}, 'Format'), seg([['png', 'PNG'], ['webp', 'WebP']], o.format, (v) => { o.format = v; })),
-    bar, info,
-  );
-  upd();
-  m.body.append(h('div.render-cols', {}, preview, side));
-  let job = null, result = null;
-  const go = h('button.btn.primary', {}, t('renderHere'));
-  const save = h('button.btn', { disabled: true }, t('download'));
-  go.onclick = async () => {
-    if (job) { job.cancel(); return; }
-    const [w, hh] = sizes();
-    const total = o.quality === 'max' ? 1024 : 256;
-    job = new CatalogueRenderer();
-    go.textContent = t('cancel');
+  const list = h('div.mock-list');
+  if (!P.length) list.append(h('div.muted', {}, t('mockNone')));
+  for (const pl of P) {
+    const nv = pl.items.filter((it) => vectorCapable(it.l)).length, nr = pl.items.length - nv;
+    const kinds = [nv ? `${nv} ${t('mockVector')}` : '', nr ? `${nr} ${t('mockRaster')}` : ''].filter(Boolean).join(', ');
+    list.append(h('div.mock-row', {},
+      h('b', {}, pl.name + (pl.side === 'inside' ? ` (${t('inside').toLowerCase()})` : '')),
+      h('span.muted', {}, `${f1(pl.w)} × ${f1(pl.h)} cm · ${kinds}`)));
+  }
+  let svg = null, url = null, seq = 0;
+  const save = h('button.btn.primary', { disabled: true }, t('saveSvg'));
+  const build = async () => {
+    const my = ++seq;
     save.disabled = true;
-    try {
-      const glMax = app.viewer.renderer.capabilities.maxTextureSize;
-      const ts = o.quality === 'max' && big && glMax >= 8192 ? 4096 : 2048;
-      const t0 = performance.now();
-      result = await job.render(app.viewer, {
-        width: w, height: hh, samples: total, textureSize: ts,
-        onProgress: (s, tot, canvas) => {
-          bar.set(s / tot);
-          const el = performance.now() - t0;
-          info.textContent = `${t('rendering')} ${Math.floor(s)} / ${tot} ${t('samples')} · ${Math.round(el / 1000)} s`;
-          if (preview.firstChild !== canvas) { canvas.style.maxWidth = '100%'; canvas.style.maxHeight = '58vh'; preview.replaceChildren(canvas); }
-        },
-      });
-      if (result) {
-        result.style.maxWidth = '100%'; result.style.maxHeight = '58vh';
-        preview.replaceChildren(result);
-        info.textContent = `${t('done')} · ${w} × ${hh} px`;
-        save.disabled = false;
-      }
-    } catch (e) { console.error(e); toast(t('error') + ': ' + e.message); info.textContent = String(e.message || e); }
-    job = null;
-    go.textContent = t('renderHere');
+    const s = await mockupSvg(app, o);
+    if (my !== seq) return;
+    svg = s;
+    if (url) URL.revokeObjectURL(url);
+    url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+    preview.replaceChildren(h('img', { src: url, alt: '' }));
+    save.disabled = false;
   };
+  const check = (label, key) => {
+    const inp = h('input', { type: 'checkbox', checked: o[key] });
+    inp.addEventListener('change', () => { o[key] = inp.checked; build(); });
+    return h('label.check', {}, inp, label);
+  };
+  m.body.append(h('div.render-cols', {}, preview, h('div', {},
+    h('div.row', {}, h('label', {}, t('mockContent'))),
+    check(t('mockPattern'), 'pattern'), check(t('mockDims'), 'dims'), check(t('mockViews'), 'views'),
+    h('div.row', {}, h('label', {}, t('mockFlock'))), list,
+    h('p.muted', { style: { marginTop: '12px', lineHeight: '1.45' } }, t('mockHelp')))));
   save.onclick = async () => {
-    if (!result) return;
-    const type = o.format === 'webp' ? 'image/webp' : 'image/png';
-    const blob = await canvasToBlob(result, type, 0.95);
-    await saveBlob(blob, `${projectSlug(app)}-${result.width}x${result.height}.${o.format}`);
+    if (!svg) return;
+    await saveBlob(new Blob([svg], { type: 'image/svg+xml' }), `${projectSlug(app)}-maquette.svg`);
     toast(t('fileSaved'));
   };
-  m.foot.append(save, go);
+  m.foot.append(save);
+  build().catch((e) => { console.error(e); toast(t('error') + ': ' + e.message); });
+}
+
+// raster artwork (photos, recoloured images) embedded at its real size, up to 300 DPI
+async function rasterMarkup(l) {
+  let ppc = PPC300;
+  if (l.type === 'image') {
+    const im = imageReady.get(l.processed || l.asset);
+    const px = (im?.naturalWidth || l.natW || 0) * ((l.crop?.x1 ?? 1) - (l.crop?.x0 ?? 0));
+    if (px) ppc = Math.min(PPC300, Math.max(24, px / l.w));
+  }
+  const c = renderLayer(l, ppc); // already mirrored when the layer is flipped
+  return `<image x="0" y="0" width="${nn(l.w)}" height="${nn(l.h)}" preserveAspectRatio="none" xlink:href="${c.toDataURL('image/png')}"/>`;
+}
+
+// Real size: the drawing is laid out in cm and scaled to points, so Illustrator (which reads SVG user units as
+// points) and every other program open it at 1:1. The pieces sit as on the pattern screen.
+async function mockupSvg(app, o) {
+  const meta = app.g.meta, E = app.editor;
+  const PT = 72 / 2.54;
+  const M = 3;
+  const sheetW = E.sheet.w, sheetH = E.sheet.h;
+  const S = (pc, x, y) => [M + pc.ox + (x - pc.bbox[0]), M + pc.oy + (pc.bbox[3] - y)];
+  const pathOf = (pc) => pc.outline.map(([x, y], i) => { const [X, Y] = S(pc, x, y); return `${i ? 'L' : 'M'}${nn(X)} ${nn(Y)}`; }).join('') + 'Z';
+  const used = new Set();
+  const ident = (s) => {
+    let id = s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'groupe';
+    if (/^\d/.test(id)) id = '_' + id;
+    let u = id, i = 2;
+    while (used.has(u)) u = id + '_' + i++;
+    used.add(u);
+    return u;
+  };
+  const font = 'font-family="Arial, Helvetica, sans-serif"';
+  const defs = [];
+  const fab = store.project.fabric;
+  const cloth = fab.mode === 'gradient' ? fab.stops.slice().sort((a, b) => a.pos - b.pos)[0].color : fab.color;
+  const name = store.project.name || t('untitled');
+  // 3D views on the right of the pattern, as tall as the pattern sheet
+  let viewsW = 0, viewsG = '';
+  if (o.views) {
+    const shots = app.viewer.renderViews(['front', 'back'], 700, 840);
+    const vh = Math.min(sheetH, 70), vw = (vh * 700) / 840;
+    const x0 = M + sheetW + 4;
+    viewsW = 4 + vw * 2 + 2;
+    viewsG = `<g id="${ident(t('mockViewsId'))}">` + shots.map((c, i) => {
+      const x = x0 + i * (vw + 2);
+      return `<image x="${nn(x)}" y="${nn(M)}" width="${nn(vw)}" height="${nn(vh)}" preserveAspectRatio="xMidYMid meet" xlink:href="${c.toDataURL('image/jpeg', 0.9)}"/>`
+        + `<text x="${nn(x + vw / 2)}" y="${nn(M + vh + 1.6)}" ${font} font-size="1.1" text-anchor="middle" fill="#666666">${esc(t(i ? 'views.back' : 'views.front'))}</text>`;
+    }).join('') + '</g>';
+  }
+  const W = M * 2 + sheetW + viewsW, H = M * 2 + sheetH;
+  // pattern pieces: cutting guides in the fabric colour, with their names and sizes
+  let patternG = '';
+  if (o.pattern) {
+    patternG = `<g id="${ident(t('mockPatternId'))}">`;
+    for (const pc of E.pieces) {
+      const label = E.pieceLabel(pc), size = `${f1(pc.w)} × ${f1(pc.h)} cm`;
+      // name and size on two lines, smaller on narrow pieces (cap panels) so neighbours do not overlap
+      const fs = Math.max(0.5, Math.min(1.05, (pc.w + 4) / (0.56 * Math.max(label.length, size.length))));
+      const cx = nn(M + pc.ox + pc.w / 2), y0 = M + pc.oy + pc.h + 1.2 + fs;
+      patternG += `<g id="${ident(label)}"><path d="${pathOf(pc)}" fill="${cloth}" stroke="#4d4d4d" stroke-width="0.04"/>`
+        + `<text ${font} font-size="${nn(fs)}" text-anchor="middle" fill="#666666"><tspan x="${cx}" y="${nn(y0)}">${esc(label)}</tspan><tspan x="${cx}" y="${nn(y0 + fs * 1.2)}">${size}</tspan></text></g>`;
+    }
+    patternG += '</g>';
+  }
+  // flock: one group per placement, the artwork in vectors (text converted to outlines) at its place on the piece
+  const clips = new Set();
+  let flockG = '', dimsG = '';
+  const layers = store.project.layers;
+  for (const pl of placements(app)) {
+    const pc = E.pieceById(pl.pid);
+    if (!pc) continue;
+    let body = '';
+    for (const it of pl.items.slice().sort((a, b) => layers.indexOf(a.l) - layers.indexOf(b.l))) {
+      const l = it.l;
+      const asset = l.type === 'image' ? store.assets.get(l.asset) : null;
+      let inner = vectorCapable(l) ? await layerSvg({ ...l, svg: asset?.svg }, defs) : null;
+      if (inner === null) inner = await rasterMarkup(l);
+      const [X, Y] = S(pc, it.cx, it.cy);
+      // artwork running over a seam is cut at the edge of each piece; everything else stays whole
+      const clip = l.wrap ? ` clip-path="url(#clip_${pc.id})"` : '';
+      if (l.wrap && !clips.has(pc.id)) { clips.add(pc.id); defs.push(`<clipPath id="clip_${pc.id}"><path d="${pathOf(pc)}"/></clipPath>`); }
+      body += `<g${clip}><g transform="translate(${nn(X)} ${nn(Y)}) rotate(${nn(it.rot)}) translate(${nn(-l.w / 2)} ${nn(-l.h / 2)})"${(l.opacity ?? 1) < 1 ? ` opacity="${nn(l.opacity)}"` : ''}>${inner}</g></g>`;
+    }
+    const gname = t('mockFlockId') + ' ' + pl.name + (pl.side === 'inside' ? ' ' + t('inside') : '');
+    flockG += `<g id="${ident(gname)}">${body}</g>`;
+    if (o.dims) {
+      const [ax, ay] = S(pc, pl.bbox[0], pl.bbox[3]), [bx, by] = S(pc, pl.bbox[2], pl.bbox[1]);
+      dimsG += `<rect x="${nn(ax)}" y="${nn(ay)}" width="${nn(bx - ax)}" height="${nn(by - ay)}" fill="none" stroke="#e0457b" stroke-width="0.04" stroke-dasharray="0.3 0.2"/>`
+        + `<text x="${nn((ax + bx) / 2)}" y="${nn(by + 1.3)}" ${font} font-size="0.9" text-anchor="middle" fill="#e0457b">${f1(pl.w)} × ${f1(pl.h)} cm</text>`;
+    }
+  }
+  const info = `<g id="${ident('Infos')}"><text x="${nn(M)}" y="${nn(M - 1.2)}" ${font} font-size="1.2" fill="#333333">${esc(name)} · ${esc(tr(app.entry.name))} · ${esc(t('mockScale'))}</text></g>`;
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1" width="${nn(W * PT)}pt" height="${nn(H * PT)}pt" viewBox="0 0 ${nn(W * PT)} ${nn(H * PT)}">
+<title>${esc(name)}</title>
+<defs>${defs.join('')}</defs>
+<g transform="scale(${nn(PT)})">
+${info}
+${patternG}
+${dimsG ? `<g id="${ident(t('mockDimsId'))}">${dimsG}</g>` : ''}
+${flockG}
+${viewsG}
+</g>
+</svg>
+`;
 }
 
 // ---------------------------------------------------------------------------------------------- turntable video
@@ -450,6 +391,17 @@ async function recordTurntable(viewer, W, H, dur, onProgress, isCancelled) {
   const canvas = document.createElement('canvas');
   canvas.width = W; canvas.height = H;
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+  // each frame is copied onto a 2D canvas with the logo in the top left corner (clear of the Reels / stories
+  // captions at the bottom and the buttons on the right)
+  const out = document.createElement('canvas');
+  out.width = W; out.height = H;
+  const octx = out.getContext('2d');
+  const logo = await logoImage();
+  const ls = Math.round(Math.min(W, H) * 0.16), lm = Math.round(Math.min(W, H) * 0.05);
+  const compose = () => {
+    octx.drawImage(canvas, 0, 0);
+    if (logo) octx.drawImage(logo, lm, lm, ls, ls);
+  };
   renderer.setPixelRatio(1);
   renderer.setSize(W, H, false);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -486,7 +438,8 @@ async function recordTurntable(viewer, W, H, dur, onProgress, isCancelled) {
         if (isCancelled()) { enc.close(); return null; }
         viewer.group.rotation.y = rot0 + angleAt(i / frames);
         renderer.render(viewer.scene, cam);
-        const vf = new VideoFrame(canvas, { timestamp: Math.round((i * 1e6) / fps), duration: Math.round(1e6 / fps) });
+        compose();
+        const vf = new VideoFrame(out, { timestamp: Math.round((i * 1e6) / fps), duration: Math.round(1e6 / fps) });
         enc.encode(vf, { keyFrame: i % 60 === 0 });
         vf.close();
         if (enc.encodeQueueSize > 8) await new Promise((r) => setTimeout(r, 5));
@@ -498,7 +451,7 @@ async function recordTurntable(viewer, W, H, dur, onProgress, isCancelled) {
     } else {
       // fallback: real-time capture
       const mime = ['video/mp4;codecs=avc1', 'video/webm;codecs=vp9', 'video/webm'].find((x) => window.MediaRecorder?.isTypeSupported?.(x));
-      const stream = canvas.captureStream(fps);
+      const stream = out.captureStream(fps);
       const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 12e6 });
       const chunks = [];
       rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
@@ -511,6 +464,7 @@ async function recordTurntable(viewer, W, H, dur, onProgress, isCancelled) {
           if (f >= 1 || isCancelled()) { res(); return; }
           viewer.group.rotation.y = rot0 + angleAt(f);
           renderer.render(viewer.scene, cam);
+          compose();
           onProgress(f);
           requestAnimationFrame(step);
         };
@@ -532,5 +486,3 @@ async function recordTurntable(viewer, W, H, dur, onProgress, isCancelled) {
   }
   return result;
 }
-
-export { shapePath };

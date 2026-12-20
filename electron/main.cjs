@@ -13,6 +13,8 @@ protocol.registerSchemesAsPrivileged([
 // WebGL on more GPUs (path tracing needs WebGL 2)
 app.commandLine.appendSwitch('ignore-gpu-blocklist');
 app.commandLine.appendSwitch('enable-gpu-rasterization');
+// French interface (also for the built-in context menus and dialogs)
+app.commandLine.appendSwitch('lang', 'fr');
 
 function createWindow() {
   const win = new BrowserWindow({

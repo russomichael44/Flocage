@@ -4,7 +4,7 @@ import { BODIES, buildSDF, mannequinInside, hangerCurve, hangerInside, unionInsi
 import { assemble, simulate } from './cloth.mjs';
 import { weldGroups, snapWelds, smoothCopy, vertexNormals, bakeAO, freeEdges, writeGarment } from './export.mjs';
 import { densify, distToPoly, pointInPoly } from './geom2d.mjs';
-import { VEST, buildVest, placeVest, quiltLines, puffAmount, TOTE, buildTote, placeTote, toteInside, CAP, buildCap, placeCap, capDome } from './products.mjs';
+import { VEST, buildVest, placeVest, mergeVestFront, quiltLines, puffAmount, TOTE, buildTote, placeTote, toteInside, CAP, buildCap, placeCap, capDome } from './products.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -325,12 +325,19 @@ export async function buildGarment(def, hOverride) {
   // bounds
   let min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
   for (let i = 0; i < asm.N; i++) for (let k = 0; k < 3; k++) { min[k] = Math.min(min[k], asm.pos[i * 3 + k]); max[k] = Math.max(max[k], asm.pos[i * 3 + k]); }
+  // pattern shown in the app: the vest's zipped front halves become one front, like the tee's
+  let pat = g, outs = outlines;
+  if (def.kind === 'vest') {
+    pat = mergeVestFront(g);
+    for (let i = 0; i < asm.N; i++) asm.pieceOf[i] = pat.index[asm.pieceOf[i]];
+    outs = pat.pieces.map((pc) => { const o = []; for (const s of pc.segments) o.push(...densify(s.path, 24).slice(0, -1)); return o; });
+  }
   // seam flags per segment (fold lines show no seam, zips, tacks)
   const segFlag = {};
-  for (const sm of g.seams) for (const r of [...sm.a, ...sm.b]) { const k = r.replace(/^-/, ''); if (sm.fold) segFlag[k] = 'fold'; else if (sm.zip) segFlag[k] = 'zip'; }
+  for (const sm of pat.seams) for (const r of [...sm.a, ...sm.b]) { const k = r.replace(/^-/, ''); if (sm.fold) segFlag[k] = 'fold'; else if (sm.zip) segFlag[k] = 'zip'; }
   // per piece: outline, pattern bbox and gradient direction (pattern → height)
-  const pieces = g.pieces.map((pc, pi) => {
-    const outline = outlines[pi];
+  const pieces = pat.pieces.map((pc, pi) => {
+    const outline = outs[pi];
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const [x, y] of outline) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
     // least squares: height ≈ a x + b y + c
@@ -347,14 +354,14 @@ export async function buildGarment(def, hOverride) {
       bbox: [x0, y0, x1, y1].map((v) => +v.toFixed(2)),
       height: coef.map((v) => +v.toFixed(5)),
     };
-    const deco = decorations(def, g, pc, outline);
+    const deco = decorations(def, pat, pc, outline);
     if (deco.length) out.deco = deco;
     if (pc.thick) out.thick = pc.thick;
     return out;
   });
   // hardware: buttons, zipper, cap button, strap buckle
   const extras = [];
-  const pIdx = (id) => g.pieces.findIndex((q) => q.id === id);
+  const pIdx = (id) => pat.pieces.findIndex((q) => q.id === id);
   if (p.placket) for (const by of poloButtons(p)) extras.push({ type: 'button', r: 0.55, ...anchorAt(asm, pIdx('placket'), 0.05, by) });
   if (def.kind === 'vest') {
     const segV = (pid, name) => { const pc = asm.pieces.find((q) => q.id === pid); return pc.mesh.segVerts[name].map((i) => i + pc.mesh.base); };
@@ -367,14 +374,14 @@ export async function buildGarment(def, hOverride) {
     extras.push({ type: 'buckle', ...anchorAt(asm, pIdx('strap'), p.archW * 0.55, p.strapH / 2) });
   }
   const layouts = {
-    vest: [['collar'], ['frontN', 'back', 'frontP']],
+    vest: [['collar'], ['front', 'back']],
     tote: [['handleF', 'handleB'], ['front', 'back']],
     cap: [['brim', 'strap'], ['panelFL', 'panelFR', 'panelSR', 'panelBR', 'panelBL', 'panelSL']],
   };
   // default print area. x: from the centre of the piece's bounding box, y: from its top (as layers are placed)
   const mainPlace = {
-    // left chest logo, centred 9.5 cm from the centre front (the piece spans CF x = 0 … side seam)
-    vest: { piece: 'frontP', x: 9.5 - p.chestHalf / 2, y: 14 },
+    // left chest logo (wearer's left = +x), centred 9.5 cm from the centre front zip
+    vest: { piece: 'front', x: 9.5, y: 14 },
     cap: { piece: 'panelFR', seamX: true, y: 10.6, wrap: true },
   };
   // polos: left chest (wearer's left = +x), clear of the button placket
@@ -385,7 +392,7 @@ export async function buildGarment(def, hOverride) {
     vertexCount: asm.N, triangleCount: asm.tris.length / 3,
     bounds: { min, max }, hanger: hanger ? hanger.filter((_, i) => i % 2 === 0).map((q) => q.map((v) => +v.toFixed(2))) : null,
     pieces, thickness: def.kind === 'vest' ? 0.42 : def.kind === 'tote' ? 0.2 : def.kind === 'cap' ? 0.16 : def.family === 'sweat' ? 0.32 : 0.16,
-    seams: g.seams.map((s) => ({ a: s.a, b: s.b, ...(s.fold ? { fold: true } : {}), ...(s.zip ? { zip: true } : {}) })),
+    seams: pat.seams.map((s) => ({ a: s.a, b: s.b, ...(s.fold ? { fold: true } : {}), ...(s.zip ? { zip: true } : {}) })),
     ...(extras.length ? { extras } : {}),
     ...(layouts[def.kind] ? { layout: layouts[def.kind] } : {}),
     ...(mainPlace[def.kind] ? { mainPlace: mainPlace[def.kind] } : {}),

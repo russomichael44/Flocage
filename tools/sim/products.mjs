@@ -73,6 +73,40 @@ export function buildVest(p) {
   return { p, pieces, seams };
 }
 
+// The two front halves are cut, sewn and zipped apart (that is how the vest is simulated), but for the artwork they
+// make one front, like the tee's: both halves share the pattern frame (centre front at x = 0), so the front shown in
+// the app is their union. Returns the pattern used for the exported metadata, and the old → new piece index map.
+export function mergeVestFront(g) {
+  const piece = (id) => g.pieces.find((q) => q.id === id);
+  const fP = piece('frontP'), fN = piece('frontN');
+  const seg = (pc, n) => pc.segments.find((s) => s.name === n).path;
+  const front = {
+    id: 'front', label: { fr: 'Devant', en: 'Front' }, material: 'main',
+    segments: [
+      { name: 'hem', path: [...seg(fN, 'hem'), ...seg(fP, 'hem')] },
+      { name: 'sideP', path: seg(fP, 'sideP') },
+      { name: 'armP', path: seg(fP, 'armP') },
+      { name: 'shoulderP', path: seg(fP, 'shoulderP') },
+      { name: 'neckP', path: seg(fP, 'neck') },
+      { name: 'neckN', path: seg(fN, 'neck') },
+      { name: 'shoulderN', path: seg(fN, 'shoulderN') },
+      { name: 'armN', path: seg(fN, 'armN') },
+      { name: 'sideN', path: seg(fN, 'sideN') },
+    ],
+  };
+  const pieces = [front, ...g.pieces.filter((q) => q !== fP && q !== fN)];
+  const renamed = { 'frontP.neck': 'front.neckP', 'frontN.neck': 'front.neckN', 'frontP.cf': null, 'frontN.cf': null };
+  const ref = (r) => {
+    const neg = r.startsWith('-'), k = neg ? r.slice(1) : r;
+    const v = k in renamed ? renamed[k] : k.replace(/^front[PN]\./, 'front.');
+    return v && (neg ? '-' + v : v);
+  };
+  // the centre front zip becomes a line inside the merged piece
+  const seams = g.seams.filter((s) => [...s.a, ...s.b].every((r) => ref(r) !== null)).map((s) => ({ ...s, a: s.a.map(ref), b: s.b.map(ref) }));
+  const index = g.pieces.map((q) => pieces.indexOf(q === fP || q === fN ? front : q));
+  return { p: g.p, pieces, seams, index };
+}
+
 export function placeVest(g, pose) {
   const P = makePlacer(g, pose);
   const p = g.p;
@@ -217,7 +251,7 @@ export function toteInside(p) {
 
 // ------------------------------------------------------------------------------------------------ cap
 export const CAP = {
-  a: 8.7, b: 9.9, c: 10.6, pw: 2.7, back: 1.3, brimDepth: 7.4, brimHalf: 60, archW: 3.9, archH: 5.6, strapH: 2.2,
+  a: 8.7, b: 9.9, c: 10.6, pw: 2.7, back: 1.3, brimDepth: 7.2, brimHalf: 60, archW: 3.9, archH: 5.6, strapH: 2.2,
 };
 
 // head form: horizontal cross-sections are ellipses that shrink toward the top and slide back
@@ -340,10 +374,14 @@ export function buildCap(p) {
   for (let k = 0; k <= n; k++) {
     const th = -tb + (2 * tb * k) / n;
     const q = D.point(th, 0, 0.4); // just outside the head form, where the crown sits
-    const nx = Math.sin(th) / p.a, nz = Math.cos(th) / p.b, nl = Math.hypot(nx, nz);
-    const depth = p.brimDepth * Math.pow(Math.max(0, 1 - Math.pow(Math.abs(th / tb), 3.2)), 0.55);
+    // a real visor is a smooth half-moon: full depth at the centre front, tapering to pointed tips
+    // where it meets the crown. It points forward rather than out sideways: its wings stay within the
+    // width of the crown.
+    const nx0 = Math.sin(th) / p.a, nz0 = Math.cos(th) / p.b, nl0 = Math.hypot(nx0, nz0);
+    const fw = 0.45, dx = (nx0 / nl0) * (1 - fw), dz = (nz0 / nl0) * (1 - fw) + fw, dl = Math.hypot(dx, dz);
+    const depth = p.brimDepth * Math.pow(Math.max(0, Math.cos((Math.PI / 2) * Math.abs(th / tb))), 0.6);
     inner.push([q[0], -q[2]]);
-    outer.push([q[0] + (nx / nl) * depth, -(q[2] + (nz / nl) * depth)]);
+    outer.push([q[0] + (dx / dl) * depth, -(q[2] + (dz / dl) * depth)]);
   }
   // CCW in pattern (x, −z): outer edge left → right, then the inner edge back right → left
   const poly = (pts) => pts.slice(1).map((q, i) => L(pts[i], q));
@@ -385,7 +423,11 @@ export function brimPoint(p, X, Yp) {
   const q = D.point(ang, 0, 0.4);
   const d = Math.max(0, Math.hypot(x - q[0], z - q[2]));
   const fx = Math.min(1, d / p.brimDepth);
-  const y = -0.12 * d - 0.036 * x * x * Math.pow(fx, 0.8);
+  // pre-curved visor: bent side to side like a section of a cylinder (the wings come down), and tilted
+  // a little downward toward the front
+  // the bend starts flat at the seam (the crown sits on it without a gap) and is full at the outer edge
+  const bend = fx * fx * (3 - 2 * fx);
+  const y = -0.17 * d - 0.05 * x * x * bend;
   return [x, y, z];
 }
 

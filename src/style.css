@@ -23,7 +23,7 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 /* top bar */
 .topbar { height: 54px; display: flex; align-items: center; gap: 14px; padding: 0 14px; border-bottom: 1px solid var(--line); background: var(--bg); flex: none; }
 .brand { display: flex; align-items: center; gap: 9px; min-width: 0; flex: 1; }
-.brand .logo { width: 28px; height: 28px; }
+.brand .logo { width: 36px; height: 36px; border-radius: 50%; flex: none; }
 .brand .name { font-size: 19px; font-weight: 600; letter-spacing: -0.02em; white-space: nowrap; }
 .brand .name b { font-weight: 600; color: var(--accent2); }
 .brand .ver { font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 2px 6px; white-space: nowrap; }
@@ -249,3 +249,17 @@ textarea.input, input.input { width: 100%; background: var(--panel2); border: 1p
   .modal { max-height: calc(100vh - 16px); }
   .modal-back { padding: 8px; }
 }
+/* photos PDF: pick the views */
+.view-pick { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.view-card { position: relative; border: 2px solid var(--line); border-radius: 12px; background: var(--panel2); padding: 6px 6px 8px; cursor: pointer; display: flex; flex-direction: column; gap: 6px; align-items: center; opacity: 0.6; transition: opacity 0.15s, border-color 0.15s; }
+.view-card img { width: 100%; aspect-ratio: 5 / 6; object-fit: cover; border-radius: 8px; display: block; }
+.view-card span { font-size: 12px; font-weight: 500; }
+.view-card.on { border-color: var(--accent2); opacity: 1; }
+.view-card.on::after { content: '✓'; position: absolute; top: 10px; right: 10px; width: 22px; height: 22px; border-radius: 50%; background: var(--accent); color: #fff; font-size: 13px; display: flex; align-items: center; justify-content: center; }
+/* Illustrator mockup */
+.mock-preview { background: #fff; }
+.mock-preview img { max-height: 62vh; }
+.mock-list { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; }
+.mock-row { display: flex; flex-direction: column; padding: 7px 9px; border-radius: 8px; background: var(--panel2); }
+.mock-row span { font-size: 11.5px; margin-top: 2px; }
+@media (max-width: 760px) { .view-pick { grid-template-columns: repeat(2, 1fr); } }

@@ -1,6 +1,6 @@
 # Flocage Studio
 
-Logiciel de conception de vêtements imprimés, formule **Ultra** : patron de couture à taille réelle, aperçu 3D réaliste du tissu, rendus studio photoréalistes, vidéos 360° et fichiers prêts pour l'atelier (DTF, sérigraphie, sublimation).
+Logiciel de conception de vêtements imprimés, formule **Ultra** : patron de couture à taille réelle, aperçu 3D réaliste du tissu, rendus photoréalistes, vidéos 360°, PDF photos et maquettes Illustrator pour récupérer le flocage.
 
 Téléchargements : voir l'onglet **Releases** (installateur Windows `.exe`, version portable `.exe`, application Android `.apk`).
 
@@ -14,7 +14,7 @@ Téléchargements : voir l'onglet **Releases** (installateur Windows `.exe`, ver
 - **Visuels** : images (PNG, JPG, WebP, SVG), textes (18 polices libres), formes, calques, recadrage, rognage, recoloration, dégradés.
 - **Outils** : demi-teinte DTF (5 styles, 5 formes de points), vectorisation, agrandissement ×2 à ×4.
 - **Scène** : couleur de fond, 15 lumières projetées (fenêtre, stores, feuillage…), lumière principale, cintre.
-- **Exports** : rendu catalogue en lancer de rayons jusqu'en 3840 px, vidéo 360° MP4, fichiers d'impression ZIP (PNG 300 DPI à taille réelle + SVG vectoriel + fiche technique PDF), panneaux sublimation avec fond perdu, projets `.flocage`.
+- **Exports** (menu Exporter, 3 choix) : **vidéo 360°** MP4 du vêtement qui tourne ; **PDF photos** où l'on choisit les faces (devant, dos, côtés, 3/4), en rendu standard ou photoréaliste ; **maquette Illustrator** (SVG à l'échelle 1:1 : patron en repères, chaque flocage en vectoriel dans un groupe nommé, cotes, vues 3D). Le logo PANO sign'service signe l'appli, le PDF et la vidéo. Les projets `.flocage` s'exportent depuis « Mes projets ».
 
 ## Développement
 ```bash

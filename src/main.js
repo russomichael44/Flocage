@@ -12,7 +12,7 @@ import { h, modal, toast, initTips, confirmBox, icon, I } from './ui.js';
 import { ensureImages, layerFromFile, newTextLayer, newShapeLayer, invalidateLayer, imageReady, loadAssetImage } from './layers.js';
 import { listProjects, getProject, putProject, deleteProject } from './projects.js';
 import { saveBlob } from './platform.js';
-import { exportCatalogue, exportVideo, exportPrintFiles, exportSpecSheet, exportSublimation } from './exports.js';
+import { exportVideo, exportPhotos, exportMockup } from './exports.js';
 
 const base = import.meta.env?.BASE_URL ?? './';
 const mobile = matchMedia('(max-width: 900px)').matches || /Android|iPhone|iPad/i.test(navigator.userAgent);
@@ -342,16 +342,12 @@ function openModels() {
 function buildExportMenu() {
   const menu = $('#exportMenu');
   const item = (title, sub, fn) => { const b = h('button', {}, h('span', {}, h('b', {}, title), h('small', {}, sub))); b.onclick = () => { menu.classList.remove('open'); fn(); }; return b; };
+  // three exports only: the turning 3D video, the photos PDF and the Illustrator mockup (project files are in
+  // "My projects")
   menu.replaceChildren(
-    item(t('exportCatalogue'), t('exportCatalogueSub'), () => exportCatalogue(app)),
     item(t('exportVideo'), t('exportVideoSub'), () => exportVideo(app)),
-    h('hr'),
-    item(t('exportPrint'), t('exportPrintSub'), () => exportPrintFiles(app)),
-    item(t('exportSpec'), t('exportSpecSub'), () => exportSpecSheet(app).catch((e) => toast(t('error') + ': ' + e.message))),
-    item(t('exportSublim'), t('exportSublimSub'), () => exportSublimation(app)),
-    h('hr'),
-    item(t('exportProject'), '.flocage', () => saveBlob(new Blob([JSON.stringify(store.serialize())], { type: 'application/json' }), `${(store.project.name || 'flocage').replace(/[^\w-]+/g, '-')}.flocage`)),
-    item(t('importProject'), '.flocage', () => $('#projectInput').click()),
+    item(t('exportPhotos'), t('exportPhotosSub'), () => exportPhotos(app)),
+    item(t('exportMockup'), t('exportMockupSub'), () => exportMockup(app)),
   );
 }
 
@@ -395,8 +391,9 @@ function bindUI() {
   });
   // export
   buildExportMenu();
-  $('#btnExport').addEventListener('click', () => exportCatalogue(app));
-  $('#btnExportMenu').addEventListener('click', (e) => { e.stopPropagation(); $('#exportMenu').classList.toggle('open'); });
+  const toggleMenu = (e) => { e.stopPropagation(); $('#exportMenu').classList.toggle('open'); };
+  $('#btnExport').addEventListener('click', toggleMenu);
+  $('#btnExportMenu').addEventListener('click', toggleMenu);
   document.addEventListener('click', (e) => { if (!e.target.closest('.split-btn')) $('#exportMenu').classList.remove('open'); });
   // pattern pane
   document.querySelectorAll('#sideSeg button').forEach((b) => b.addEventListener('click', () => app.setSide(b.dataset.side)));

@@ -259,8 +259,17 @@ export class GarmentGeometry {
       // hems are folded double: thicker near free edges
       const kp = pk[pieceOf[i]];
       const hem = hd[i] < 2.6 ? 1 + (0.9 / kp) * (1 - Math.pow(hd[i] / 2.6, 3)) : 1;
-      const h = t * hem * kp;
-      this.half[i] = h;
+      this.half[i] = t * hem * kp;
+    }
+    // pieces of different thickness sewn together (cap crown on the stiff brim) share one offset along the seam,
+    // or their shells would step apart and open a crack
+    for (const G of this.weldGroups) {
+      let m = 0;
+      for (const i of G) m = Math.max(m, this.half[i]);
+      for (const i of G) this.half[i] = m;
+    }
+    for (let i = 0; i < N; i++) {
+      const h = this.half[i];
       for (let c = 0; c < 3; c++) {
         po[i * 3 + c] = P[i * 3 + c] + n[i * 3 + c] * h;
         no[i * 3 + c] = sn[i * 3 + c];

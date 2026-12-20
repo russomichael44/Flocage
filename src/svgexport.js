@@ -1,8 +1,7 @@
-// Vector print files: shapes, text (converted to outlines with opentype.js) and SVG artwork, at real size in cm.
+// Vector artwork for the Illustrator mockup: shapes, text (converted to outlines with opentype.js) and SVG images, in cm.
 import { parse as parseFont } from 'opentype.js';
 import { FONTS, fontFile } from './fonts.js';
 import { textLines } from './layers.js';
-import { store } from './state.js';
 
 const base = import.meta.env?.BASE_URL ?? './';
 const fontCache = new Map();
@@ -17,7 +16,7 @@ async function loadFont(family, weight) {
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
 const n = (v) => (Math.round(v * 1000) / 1000).toString();
 
-function vectorCapable(l) {
+export function vectorCapable(l) {
   if (l.type === 'text' || l.type === 'shape') return true;
   if (l.type === 'image' && l.vector) {
     const rc = l.recolor || {};
@@ -63,7 +62,7 @@ function shapeD(shape, W, H, r = 0) {
 }
 
 // content of one layer in its own box (0..w, 0..h, cm)
-async function layerSvg(l, defs) {
+export async function layerSvg(l, defs) {
   const w = l.w, h = l.h;
   if (l.type === 'shape') {
     const sw = l.strokeWidth || 0;
@@ -111,25 +110,4 @@ async function layerSvg(l, defs) {
     return `<g ${flip}><svg x="0" y="0" width="${n(w)}" height="${n(h)}" viewBox="${n(cvx)} ${n(cvy)} ${n(cvw)} ${n(cvh)}" preserveAspectRatio="none" overflow="hidden">${inner}</svg></g>`;
   }
   return null;
-}
-
-// placement P (see exports.placements) → SVG text, or null when some artwork is raster only
-export async function svgForPlacement(app, P, k = 1) {
-  if (!P.items.every((it) => vectorCapable(it.l))) return null;
-  const [x0, , , y1] = P.bbox;
-  const W = P.w * k, H = P.h * k;
-  const defs = [];
-  const X = (x) => (x - x0) * k, Y = (y) => (y1 - y) * k;
-  const clip = P.pc.outline.map(([x, y], i) => `${i ? 'L' : 'M'}${n(X(x))} ${n(Y(y))}`).join('') + 'Z';
-  defs.push(`<clipPath id="piece"><path d="${clip}"/></clipPath>`);
-  const items = P.items.slice().sort((a, b) => store.project.layers.indexOf(a.l) - store.project.layers.indexOf(b.l));
-  let body = '';
-  for (const it of items) {
-    const l = it.l;
-    const asset = l.type === 'image' ? store.assets.get(l.asset) : null;
-    const inner = await layerSvg({ ...l, svg: asset?.svg }, defs);
-    if (inner === null) return null;
-    body += `<g transform="translate(${n(X(it.cx))} ${n(Y(it.cy))}) rotate(${n(it.rot)}) scale(${n(k)}) translate(${n(-l.w / 2)} ${n(-l.h / 2)})" opacity="${n(l.opacity ?? 1)}">${inner}</g>`;
-  }
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="${n(W)}cm" height="${n(H)}cm" viewBox="0 0 ${n(W)} ${n(H)}">\n<title>${esc(P.name)}</title>\n<defs>${defs.join('')}</defs>\n<g clip-path="url(#piece)">${body}</g>\n</svg>\n`;
 }

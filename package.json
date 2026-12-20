@@ -55,7 +55,9 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "Flocage Studio",
-      "artifactName": "FlocageStudio-Setup-${version}.exe"
+      "artifactName": "FlocageStudio-Setup-${version}.exe",
+      "language": "1036",
+      "installerLanguages": ["fr_FR"]
     },
     "portable": {
       "artifactName": "FlocageStudio-Portable-${version}.exe"

@@ -4,6 +4,9 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { getFabricTextures, MATERIALS } from './fabric.js';
 import { backdropCanvas } from './gobos.js';
 import { makeStudioEquirect } from './env.js';
+
+// turn of the garment for each named view (side = the wearer's left side toward the camera)
+export const VIEW_ANGLES = { front: 0, threequarter: 0.55, side: Math.PI / 2, back: Math.PI, sideR: -Math.PI / 2, threequarterR: -0.55 };
 import { Extras } from './extras.js';
 
 export class Viewer3D {
@@ -178,6 +181,8 @@ export class Viewer3D {
     const b = meta.bounds;
     this.center = new THREE.Vector3(0, (b.min[1] + b.max[1]) / 2 + (meta.hanger ? 4 : 0), 0);
     this.size = Math.max(b.max[0] - b.min[0], b.max[1] - b.min[1] + (meta.hanger ? 14 : 0));
+    // a cap is deeper than it is wide (the visor comes forward): frame it on its depth too
+    if (meta.kind === 'cap') this.size = Math.max(this.size, (b.max[2] - b.min[2]) * 0.95);
     this.key.target.position.copy(this.center);
     // framing: a cap is seen slightly from above and from further away (its brim comes toward the camera)
     this.framing = meta.kind === 'cap' ? { k: 1.5, el: 0.36 } : meta.kind === 'tote' ? { k: 1.04, el: 0.05 } : { k: 1, el: 0.04 };
@@ -217,7 +222,7 @@ export class Viewer3D {
   // views turn the garment (not the camera) so the backdrop and the studio light stay in place
   setView(v, animate = true) {
     this.view = v;
-    const a = { front: 0, back: Math.PI, side: Math.PI / 2, threequarter: 0.55 }[v] ?? 0;
+    const a = VIEW_ANGLES[v] ?? 0;
     const fit = this.size ? this.size * 0.62 / Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) : 200;
     const d = fit * Math.max(1, 0.9 / Math.max(0.5, this.camera.aspect));
     const c = this.center || new THREE.Vector3(0, 40, 0);
@@ -284,7 +289,8 @@ export class Viewer3D {
     const c = this.center || new THREE.Vector3(0, 40, 0);
     const fov = THREE.MathUtils.degToRad(cam.fov / 2);
     const b = this.meta.bounds;
-    const gh = (b.max[1] - b.min[1]) + (this.hanger?.visible ? 12 : 0), gw = b.max[0] - b.min[0];
+    const gh = (b.max[1] - b.min[1]) + (this.hanger?.visible ? 12 : 0);
+    const gw = Math.max(b.max[0] - b.min[0], this.meta.kind === 'cap' ? (b.max[2] - b.min[2]) * 0.95 : 0);
     const d = Math.max((gh * 0.58) / Math.tan(fov), (gw * 0.58) / (Math.tan(fov) * cam.aspect));
     const rot = this.group.rotation.y;
     this.group.rotation.y = 0;
@@ -292,7 +298,7 @@ export class Viewer3D {
     r.setSize(w, h, false);
     const out = [];
     for (const v of views) {
-      const a = { front: 0, back: Math.PI, side: Math.PI / 2, threequarter: 0.55 }[v] ?? 0;
+      const a = VIEW_ANGLES[v] ?? 0;
       this.group.rotation.y = -a;
       const f = this.framing || { k: 1, el: 0.04 };
       cam.position.set(c.x, c.y + d * f.k * f.el, c.z + d * (f.k > 1 ? 1 + (f.k - 1) * 0.5 : 1));
