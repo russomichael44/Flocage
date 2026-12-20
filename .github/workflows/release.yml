@@ -2,7 +2,6 @@ name: Build & release (APK + EXE)
 
 on:
   push:
-    tags: ['v*']
     branches: ['claude/**']
   release:
     types: [published]
@@ -25,6 +24,14 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - name: Use the release tag as the version
+        if: github.event_name == 'release'
+        shell: bash
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          V="${TAG#v}"
+          if [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then npm version --no-git-tag-version --allow-same-version "$V"; fi
       - run: npm run build
       - run: npx cap sync android
       - uses: actions/setup-java@v4
@@ -67,6 +74,14 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - name: Use the release tag as the version
+        if: github.event_name == 'release'
+        shell: bash
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          V="${TAG#v}"
+          if [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then npm version --no-git-tag-version --allow-same-version "$V"; fi
       - run: npm run dist:win
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -79,7 +94,7 @@ jobs:
   release:
     name: GitHub release
     needs: [android, windows]
-    if: github.event_name == 'release' || startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'release'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -90,8 +105,8 @@ jobs:
       - run: ls -la assets
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.event.release.tag_name || github.ref_name }}
-          name: Flocage Studio ${{ github.event.release.tag_name || github.ref_name }}
+          tag_name: ${{ github.event.release.tag_name }}
+          name: Flocage Studio ${{ github.event.release.tag_name }}
           body_path: .github/RELEASE_NOTES.md
           files: assets/*
           fail_on_unmatched_files: true

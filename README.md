@@ -22,7 +22,7 @@ npm run garments     # resimule les vêtements (public/garments)
 npm run dist:win     # .exe Windows (electron-builder)
 npm run cap:sync     # projet Android (Capacitor, Node 24)
 ```
-Une release est construite automatiquement par GitHub Actions à chaque tag `v*` (`.github/workflows/release.yml`).
+Chaque push compile l'APK et les EXE (onglet **Actions**, artefacts `apk` et `exe`). Pour publier une release : **Releases → Draft a new release**, tag `v1.0.0` (créé à la publication), branche cible `claude/affectionate-keller-8pvia0`, puis **Publish release**. Le workflow `.github/workflows/release.yml` se déclenche alors, recompile et attache automatiquement `FlocageStudio-1.0.0.apk`, `FlocageStudio-Setup-1.0.0.exe` et `FlocageStudio-Portable-1.0.0.exe` à la release (environ 10 minutes).
 
 ### Signature Android
 Par défaut l'APK est signé avec une clé stable non secrète (`android/app/flocage-debug.keystore`), ce qui permet d'installer chaque nouvelle version par-dessus la précédente. Pour publier sur le Play Store, ajoutez vos propres secrets de dépôt : `ANDROID_KEYSTORE_B64` (keystore en base64), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`.
