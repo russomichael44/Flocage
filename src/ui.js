@@ -46,6 +46,7 @@ export const I = {
   shape: '<rect x="4" y="4" width="16" height="16" rx="1.5"/>',
   palette: '<path d="M12 3a9 9 0 1 0 0 18c1.2 0 1.6-.9 1.2-1.8-.5-1-.1-2.2 1.2-2.2H17a4 4 0 0 0 4-4c0-5.5-4-10-9-10z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7" r="1"/><circle cx="15" cy="7.5" r="1"/>',
   trim: '<path d="M4 4h4M4 4v4M20 4h-4M20 4v4M4 20h4M4 20v-4M20 20h-4M20 20v-4"/><rect x="8" y="8" width="8" height="8"/>',
+  eraser: '<path d="m7 21-4-4a1.5 1.5 0 0 1 0-2.1L13.4 4.5a1.5 1.5 0 0 1 2.1 0l4.9 4.9a1.5 1.5 0 0 1 0 2.1L11 21H7z"/><path d="M21 21H11M8.5 9.5l6 6"/>',
 };
 
 export function slider(label, value, { min = 0, max = 1, step = 0.01, fmt = (v) => (+v).toFixed(2), onInput, onChange } = {}) {

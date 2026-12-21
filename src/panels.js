@@ -276,6 +276,7 @@ export class Panels {
       h('div.chips', {},
         tool(I.crop, t('crop'), () => app.tools.crop(l)),
         tool(I.trim, t('trim'), () => app.tools.trim(l)),
+        !l.vector && tool(I.eraser, t('removeBg'), () => app.tools.removeBg(l)),
         tool(I.dots, t('halftone'), () => app.tools.halftone(l)),
         tool(I.vector, t('vectorize'), () => app.tools.vectorize(l)),
         tool(I.zoom, t('upscale'), () => app.tools.upscale(l)),

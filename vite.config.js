@@ -1,7 +1,36 @@
 import { defineConfig } from 'vite';
+import fs from 'node:fs';
+import path from 'node:path';
+
+// pdf.js resources used to read PDF logos (src/pdfimport.js): served in dev, copied to dist/pdfjs/ on build
+const PDFJS = path.resolve('node_modules/pdfjs-dist');
+const PDFJS_DIRS = ['wasm', 'iccs', 'standard_fonts'];
+function pdfjsResources() {
+  return {
+    name: 'pdfjs-resources',
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const m = /\/pdfjs\/([a-z_]+)\/([\w.-]+)$/.exec((req.url || '').split('?')[0]);
+        if (!m || !PDFJS_DIRS.includes(m[1])) return next();
+        const file = path.join(PDFJS, m[1], m[2]);
+        if (!fs.existsSync(file)) return next();
+        res.setHeader('Content-Type', file.endsWith('.wasm') ? 'application/wasm' : 'application/octet-stream');
+        fs.createReadStream(file).pipe(res);
+      });
+    },
+    generateBundle() {
+      for (const dir of PDFJS_DIRS) {
+        for (const name of fs.readdirSync(path.join(PDFJS, dir))) {
+          this.emitFile({ type: 'asset', fileName: `pdfjs/${dir}/${name}`, source: fs.readFileSync(path.join(PDFJS, dir, name)) });
+        }
+      }
+    },
+  };
+}
 
 export default defineConfig({
   base: './',
+  plugins: [pdfjsResources()],
   publicDir: 'public',
   build: {
     outDir: 'dist',

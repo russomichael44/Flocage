@@ -216,6 +216,7 @@ textarea.input, input.input { width: 100%; background: var(--panel2); border: 1p
 .before-after figcaption { color: var(--muted); font-size: 12px; margin-bottom: 6px; }
 .ba-box { border-radius: 10px; overflow: hidden; display: flex; align-items: center; justify-content: center; min-height: 220px; }
 .ba-box canvas, .ba-box img { max-width: 100%; max-height: 46vh; display: block; }
+.ba-box.checker { background: repeating-conic-gradient(#d4d4d4 0 25%, #ffffff 0 50%) 0 0 / 18px 18px; }
 
 #toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%) translateY(20px); background: var(--panel); border: 1px solid var(--line); color: var(--text); padding: 10px 16px; border-radius: 10px; box-shadow: var(--shadow); opacity: 0; transition: 0.25s; z-index: 200; pointer-events: none; }
 #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }

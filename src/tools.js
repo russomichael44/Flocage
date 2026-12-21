@@ -1,4 +1,4 @@
-// Image tools: crop, trim, DTF halftone, vectorize, upscale. Results are stored as new assets; the original stays.
+// Image tools: crop, trim, background removal, DTF halftone, vectorize, upscale. Results are stored as new assets; the original stays.
 import ImageTracer from 'imagetracerjs';
 import { store } from './state.js';
 import { t } from './i18n.js';
@@ -109,6 +109,56 @@ export class Tools {
     if (x1 < 0) { toast(t('done')); return; }
     this.applyCrop(l, { x0: x0 / W, y0: y0 / H, x1: (x1 + 1) / W, y1: (y1 + 1) / H });
     toast(t('trim') + ' ✓');
+  }
+
+  // ------------------------------------------------------------------------------------- background removal
+  // a JPEG logo or a PDF on a white page comes with its background: take off the plain colour around it
+  removeBg(l) {
+    const im = srcImage(l);
+    if (!im) return;
+    const m = modal(t('removeBg'), { wide: true });
+    const o = { tol: 12, everywhere: false };
+    const pv = previewPair();
+    pv.after.classList.add('checker');
+    const prev = imageData(im, 700);
+    pv.before.append(prev.c);
+    const outC = makeCanvas(prev.c.width, prev.c.height);
+    pv.after.append(outC);
+    const info = h('div.muted', { style: { marginTop: '8px' } });
+    let timer;
+    const run = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        const r = removeBackground(prev.data, o.tol, o.everywhere);
+        outC.getContext('2d').putImageData(r.out, 0, 0);
+        info.textContent = r.bg ? `${t('bgColour')} : ${r.hex}` : t('bgNone');
+      }, 40);
+    };
+    m.body.append(pv.el, h('div', { style: { marginTop: '14px' } },
+      h('div.row', {}, h('label', {}, t('bgWhere')), seg([[false, t('bgAround')], [true, t('bgEverywhere')]], o.everywhere, (v) => { o.everywhere = v; run(); })),
+      slider(t('tolerance'), o.tol, { min: 2, max: 40, step: 1, fmt: (v) => Math.round(v) + ' %', onInput: (v) => { o.tol = v; run(); } }),
+      info, h('div.muted', { style: { marginTop: '6px', fontSize: '11.5px', lineHeight: '1.4' } }, t('bgHelp'))));
+    run();
+    const ok = h('button.btn.primary', {}, t('apply'));
+    ok.onclick = async () => {
+      ok.disabled = true; ok.textContent = t('working');
+      await new Promise((r) => setTimeout(r, 30));
+      const full = imageData(im, 4096);
+      const r = removeBackground(full.data, o.tol, o.everywhere);
+      if (!r.bg) { m.close(); toast(t('bgNone')); return; }
+      const c = makeCanvas(full.c.width, full.c.height);
+      c.getContext('2d').putImageData(r.out, 0, 0);
+      const id = await setProcessed(l, c);
+      store.checkpoint();
+      l.rasterAsset = l.rasterAsset || l.asset;
+      l.asset = id; l.processed = null; l.halftone = null; l.natW = c.width; l.natH = c.height;
+      invalidateLayer(l.id);
+      // the box shrinks to the logo, so its size is the size of the logo itself
+      this.trim(l);
+      m.close();
+      toast(t('removeBg') + ' ✓');
+    };
+    m.foot.append(ok);
   }
 
   // ------------------------------------------------------------------------------------------------- halftone
@@ -262,6 +312,73 @@ export class Tools {
 
 // -------------------------------------------------------------------------------------------------------------
 // halftone screening. ppc = image pixels per cm of print; dot size in mm
+// Background removal: the background is the most frequent colour on the border; the pixels close to it
+// (tolerance in % of the largest colour distance) that touch the border, or all of them with `everywhere`,
+// become transparent. The 1-2 px edge gets partial alpha and loses the background tint, so there is no halo.
+export function removeBackground(src, tol, everywhere) {
+  const { width: W, height: H, data: d } = src;
+  const out = new ImageData(new Uint8ClampedArray(d), W, H);
+  const o = out.data, N = W * H;
+  const border = (fn) => {
+    for (let x = 0; x < W; x++) { fn(x); fn((H - 1) * W + x); }
+    for (let y = 1; y < H - 1; y++) { fn(y * W); fn(y * W + W - 1); }
+  };
+  const counts = new Map();
+  let best = -1, bestN = 0;
+  border((p) => {
+    const i = p * 4;
+    if (d[i + 3] < 128) return;
+    const k = ((d[i] >> 3) << 10) | ((d[i + 1] >> 3) << 5) | (d[i + 2] >> 3);
+    const n = (counts.get(k) || 0) + 1;
+    counts.set(k, n);
+    if (n > bestN) { bestN = n; best = i; }
+  });
+  // nothing opaque on the border: already transparent
+  if (best < 0) return { out, bg: null };
+  const bg = [d[best], d[best + 1], d[best + 2]];
+  const hex = '#' + bg.map((v) => v.toString(16).padStart(2, '0')).join('').toUpperCase();
+  const T = (tol / 100) * 441.7;
+  const dist = (i) => Math.hypot(d[i] - bg[0], d[i + 1] - bg[1], d[i + 2] - bg[2]);
+  const isBg = new Uint8Array(N);
+  if (everywhere) {
+    for (let p = 0; p < N; p++) if (d[p * 4 + 3] < 8 || dist(p * 4) <= T) isBg[p] = 1;
+  } else {
+    const stack = new Int32Array(N);
+    let sp = 0;
+    const push = (p) => { if (!isBg[p] && (d[p * 4 + 3] < 8 || dist(p * 4) <= T)) { isBg[p] = 1; stack[sp++] = p; } };
+    border(push);
+    while (sp) {
+      const p = stack[--sp], x = p % W;
+      if (x > 0) push(p - 1);
+      if (x < W - 1) push(p + 1);
+      if (p >= W) push(p - W);
+      if (p < N - W) push(p + W);
+    }
+  }
+  for (let p = 0; p < N; p++) if (isBg[p]) o[p * 4 + 3] = 0;
+  // soft edge: pixels touching the background are a mix of background and logo
+  for (let p = 0; p < N; p++) {
+    if (isBg[p]) continue;
+    const x = p % W, y = (p / W) | 0;
+    if (!((x > 0 && isBg[p - 1]) || (x < W - 1 && isBg[p + 1]) || (y > 0 && isBg[p - W]) || (y < H - 1 && isBg[p + W]))) continue;
+    // the logo colour nearby: the pixel within 2 px that is the furthest from the background
+    let far = 0;
+    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+      const xx = x + dx, yy = y + dy;
+      if (xx < 0 || yy < 0 || xx >= W || yy >= H || isBg[yy * W + xx]) continue;
+      far = Math.max(far, dist((yy * W + xx) * 4));
+    }
+    const i = p * 4, dd = dist(i);
+    if (far <= T) continue;
+    const a = Math.min(1, Math.max(0, (dd - T * 0.5) / (far - T * 0.5)));
+    if (a >= 0.98) continue;
+    if (a <= 0.02) { o[i + 3] = 0; continue; }
+    for (let c = 0; c < 3; c++) o[i + c] = bg[c] + (d[i + c] - bg[c]) / a;
+    o[i + 3] = d[i + 3] * a;
+  }
+  return { out, bg, hex };
+}
+
 export function halftoneImage(src, o, ppc) {
   const W = src.width, H = src.height, s = src.data;
   const out = new ImageData(W, H);

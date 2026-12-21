@@ -103,5 +103,8 @@
     "three": "^0.187.0",
     "three-mesh-bvh": "^0.10.1",
     "vite": "^8.4.4"
+  },
+  "dependencies": {
+    "pdfjs-dist": "^6.5.438"
   }
 }

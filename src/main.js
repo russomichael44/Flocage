@@ -9,10 +9,12 @@ import { PatternEditor } from './pattern2d.js';
 import { Panels } from './panels.js';
 import { Tools } from './tools.js';
 import { h, modal, toast, initTips, confirmBox, icon, I } from './ui.js';
-import { ensureImages, layerFromFile, newTextLayer, newShapeLayer, invalidateLayer, imageReady, loadAssetImage } from './layers.js';
+import { ensureImages, layerFromFile, newTextLayer, newShapeLayer, invalidateLayer, imageReady, loadAssetImage, migrateTextLayer } from './layers.js';
 import { listProjects, getProject, putProject, deleteProject } from './projects.js';
 import { saveBlob } from './platform.js';
 import { exportVideo, exportPhotos, exportMockup } from './exports.js';
+import { isPdf, pdfToPng } from './pdfimport.js';
+import { loadOutlines } from './outlines.js';
 
 const base = import.meta.env?.BASE_URL ?? './';
 const mobile = matchMedia('(max-width: 900px)').matches || /Android|iPhone|iPad/i.test(navigator.userAgent);
@@ -112,10 +114,18 @@ async function repaintNow() {
 }
 
 async function loadFont(family, weight = 400) {
-  try { await document.fonts.load(`${weight} 100px "${family}"`); } catch { /* offline: fallback font */ }
+  // the browser font draws the text, the outlines give its exact printed size
+  try { await Promise.all([document.fonts.load(`${weight} 100px "${family}"`), loadOutlines(family, weight)]); } catch { /* offline: fallback font */ }
 }
 async function loadFontsFor(layers) {
   await Promise.all(layers.filter((l) => l.type === 'text').map((l) => loadFont(l.font, l.weight)));
+}
+// older projects: text boxes fitted to the printed letters (needs the fonts)
+async function migrateProject() {
+  const texts = store.project.layers.filter((l) => l.type === 'text' && !l.ink);
+  if (!texts.length) return;
+  await loadFontsFor(texts);
+  for (const l of texts) { migrateTextLayer(l); invalidateLayer(l.id); }
 }
 app.loadFont = loadFont;
 
@@ -127,9 +137,25 @@ function addLayer(l, select = true) {
   store.emit({ layers: true, selection: true });
 }
 app.pickImage = () => $('#fileInput').click();
+// logos: PNG, JPEG, PDF, SVG, WebP (by type, or by name when the phone gives no type)
+const IMAGE_NAME = /\.(png|jpe?g|jfif|webp|svg|pdf)$/i;
 app.addImages = async (files, at) => {
-  const list = [...files].filter((f) => /^image\//.test(f.type) || /\.svg$/i.test(f.name));
-  for (const [i, f] of list.entries()) {
+  const list = [...files].filter((f) => /^image\//.test(f.type) || isPdf(f) || IMAGE_NAME.test(f.name || ''));
+  for (const [i, f0] of list.entries()) {
+    let f = f0;
+    if (isPdf(f0)) {
+      // PDF: first page → transparent PNG cropped to the logo
+      try {
+        toast(t('pdfReading'));
+        const r = await pdfToPng(f0);
+        f = r.file;
+        if (r.pages > 1) toast(t('pdfFirstPage').replace('{n}', r.pages), 4500);
+      } catch (e) {
+        console.error(e);
+        toast(t('pdfError') + ' (' + f0.name + ')', 5000);
+        continue;
+      }
+    }
     const pl = at || app.editor.defaultPlacement();
     const l = await layerFromFile(f, pl.piece, app.editor.side);
     const pc = app.g.meta.pieces.find((p) => p.id === pl.piece);
@@ -243,6 +269,7 @@ async function autosave() {
 async function loadProjectData(data, projectId = null) {
   store.load(data);
   store.projectId = projectId;
+  await migrateProject();
   for (const id of store.assets.keys()) { const im = await loadAssetImage(id); if (im) imageReady.set(id, im); }
   if (store.project.garmentId !== app.g?.id) await setGarment(store.project.garmentId);
   else { applyAppearance(); applyScene(); await repaintNow(); }
@@ -490,6 +517,7 @@ async function boot() {
     if (rec?.data?.project) {
       store.load(rec.data);
       store.projectId = rec.projectId || null;
+      await migrateProject();
       for (const id of store.assets.keys()) { const im = await loadAssetImage(id); if (im) imageReady.set(id, im); }
       restored = true;
     }

@@ -18,7 +18,17 @@ const logoImage = () => (logoImg ||= new Promise((res) => { const im = new Image
 const logoBytes = () => fetch(LOGO_URL).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null);
 const slug = (s) => String(s || 'flocage').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '').toLowerCase() || 'flocage';
 const projectSlug = (app) => slug(store.project.name || tr(app.entry?.name) || 'flocage');
-const f1 = (v) => { const s = (Math.round(v * 10) / 10).toFixed(1); return getLang() === 'fr' ? s.replace('.', ',') : s; };
+// a size in the unit chosen in the app (mm, cm or in), from cm
+const UNIT_CM = { mm: 0.1, cm: 1, in: 2.54 };
+const size2 = (w, h) => {
+  const u = UNIT_CM[store.project.units] ? store.project.units : 'cm';
+  const one = (cm) => {
+    const v = cm / UNIT_CM[u];
+    const s = u === 'mm' ? String(Math.round(v * 10) / 10) : v.toFixed(u === 'in' ? 2 : 1);
+    return getLang() === 'fr' ? s.replace('.', ',') : s;
+  };
+  return `${one(w)} × ${one(h)} ${u}`;
+};
 const nn = (v) => (Math.round(v * 1000) / 1000).toString();
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 // pdf-lib's standard fonts only encode Latin-1
@@ -208,7 +218,7 @@ export function exportMockup(app) {
     const kinds = [nv ? `${nv} ${t('mockVector')}` : '', nr ? `${nr} ${t('mockRaster')}` : ''].filter(Boolean).join(', ');
     list.append(h('div.mock-row', {},
       h('b', {}, pl.name + (pl.side === 'inside' ? ` (${t('inside').toLowerCase()})` : '')),
-      h('span.muted', {}, `${f1(pl.w)} × ${f1(pl.h)} cm · ${kinds}`)));
+      h('span.muted', {}, `${size2(pl.w, pl.h)} · ${kinds}`)));
   }
   let svg = null, url = null, seq = 0;
   const save = h('button.btn.primary', { disabled: true }, t('saveSvg'));
@@ -290,13 +300,13 @@ async function mockupSvg(app, o) {
         + `<text x="${nn(x + vw / 2)}" y="${nn(M + vh + 1.6)}" ${font} font-size="1.1" text-anchor="middle" fill="#666666">${esc(t(i ? 'views.back' : 'views.front'))}</text>`;
     }).join('') + '</g>';
   }
-  const W = M * 2 + sheetW + viewsW, H = M * 2 + sheetH;
+  const W = M * 2 + sheetW + viewsW, H = M * 2 + sheetH + 3;
   // pattern pieces: cutting guides in the fabric colour, with their names and sizes
   let patternG = '';
   if (o.pattern) {
     patternG = `<g id="${ident(t('mockPatternId'))}">`;
     for (const pc of E.pieces) {
-      const label = E.pieceLabel(pc), size = `${f1(pc.w)} × ${f1(pc.h)} cm`;
+      const label = E.pieceLabel(pc), size = size2(pc.w, pc.h);
       // name and size on two lines, smaller on narrow pieces (cap panels) so neighbours do not overlap
       const fs = Math.max(0.5, Math.min(1.05, (pc.w + 4) / (0.56 * Math.max(label.length, size.length))));
       const cx = nn(M + pc.ox + pc.w / 2), y0 = M + pc.oy + pc.h + 1.2 + fs;
@@ -329,20 +339,25 @@ async function mockupSvg(app, o) {
     if (o.dims) {
       const [ax, ay] = S(pc, pl.bbox[0], pl.bbox[3]), [bx, by] = S(pc, pl.bbox[2], pl.bbox[1]);
       dimsG += `<rect x="${nn(ax)}" y="${nn(ay)}" width="${nn(bx - ax)}" height="${nn(by - ay)}" fill="none" stroke="#e0457b" stroke-width="0.04" stroke-dasharray="0.3 0.2"/>`
-        + `<text x="${nn((ax + bx) / 2)}" y="${nn(by + 1.3)}" ${font} font-size="0.9" text-anchor="middle" fill="#e0457b">${f1(pl.w)} × ${f1(pl.h)} cm</text>`;
+        + `<text x="${nn((ax + bx) / 2)}" y="${nn(by + 1.3)}" ${font} font-size="0.9" text-anchor="middle" fill="#e0457b">${size2(pl.w, pl.h)}</text>`;
     }
   }
+  // 100 mm reference: measured in Illustrator it must read 100 mm, which proves the file opened at 1:1
+  const ry = M + sheetH + 1.2;
+  const ref = `<g id="${ident(t('mockRefId'))}"><rect x="${nn(M)}" y="${nn(ry)}" width="10" height="0.35" fill="#111111"/>`
+    + `<text x="${nn(M)}" y="${nn(ry + 1.4)}" ${font} font-size="0.8" fill="#333333">${esc(t('mockRef'))}</text></g>`;
   const info = `<g id="${ident('Infos')}"><text x="${nn(M)}" y="${nn(M - 1.2)}" ${font} font-size="1.2" fill="#333333">${esc(name)} · ${esc(tr(app.entry.name))} · ${esc(t('mockScale'))}</text></g>`;
   return `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1" width="${nn(W * PT)}pt" height="${nn(H * PT)}pt" viewBox="0 0 ${nn(W * PT)} ${nn(H * PT)}">
 <title>${esc(name)}</title>
 <defs>${defs.join('')}</defs>
-<g transform="scale(${nn(PT)})">
+<g transform="scale(${(+PT.toPrecision(10)).toString()})">
 ${info}
 ${patternG}
 ${dimsG ? `<g id="${ident(t('mockDimsId'))}">${dimsG}</g>` : ''}
 ${flockG}
 ${viewsG}
+${ref}
 </g>
 </svg>
 `;
