@@ -1,5 +1,7 @@
 // Logos sent as PDF (or Illustrator "save as PDF"): the first page is drawn with pdf.js on a transparent
-// background, cropped to the artwork and turned into a sharp PNG, then placed like any other image.
+// background, cropped to the artwork and turned into a sharp PNG, which the app shows and paints on the
+// garment. The original PDF is kept with it: the PDF mockup puts that page back as it is (vectors, CMYK
+// colours, fonts), cut to the same frame.
 import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 
 // pdf.js resources (colour profiles for CMYK files, image decoders, the standard fonts) are copied to
@@ -40,7 +42,9 @@ function artworkBox(c) {
   return { x0: Math.max(0, x0 - pad), y0: Math.max(0, y0 - pad), x1: Math.min(W, x1 + 1 + pad), y1: Math.min(H, y1 + 1 + pad) };
 }
 
-// → { file: PNG File, pages }
+// → { file: PNG File, pages, map }: map takes a point of the PDF page (its own coordinates, in points)
+// to the PNG, as fractions of its width and height (y down): [a, b, c, d, e, f] with
+// u = a·x + c·y + e, v = b·x + d·y + f
 export async function pdfToPng(file, maxSide = 3000) {
   const { getDocument } = await pdfjs();
   const res = new URL(RES, location.href).href;
@@ -69,7 +73,9 @@ export async function pdfToPng(file, maxSide = 3000) {
     const blob = await new Promise((r) => c2.toBlob(r, 'image/png'));
     if (!blob) throw new Error('PDF render failed');
     const name = (file.name || 'logo.pdf').replace(/\.pdf$/i, '') + '.png';
-    return { file: new File([blob], name, { type: 'image/png' }), pages: doc.numPages };
+    const [a, b2, c, d, e, f] = v2.transform, W = c2.width, H = c2.height;
+    const map = [a / W, b2 / H, c / W, d / H, e / W, f / H];
+    return { file: new File([blob], name, { type: 'image/png' }), pages: doc.numPages, map };
   } finally {
     task.destroy();
   }

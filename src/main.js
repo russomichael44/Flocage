@@ -9,7 +9,7 @@ import { PatternEditor } from './pattern2d.js';
 import { Panels } from './panels.js';
 import { Tools } from './tools.js';
 import { h, modal, toast, initTips, confirmBox, icon, I } from './ui.js';
-import { ensureImages, layerFromFile, newTextLayer, newShapeLayer, invalidateLayer, imageReady, loadAssetImage, migrateTextLayer } from './layers.js';
+import { ensureImages, layerFromFile, fileDataUrl, newTextLayer, newShapeLayer, invalidateLayer, imageReady, loadAssetImage, migrateTextLayer } from './layers.js';
 import { listProjects, getProject, putProject, deleteProject } from './projects.js';
 import { saveBlob } from './platform.js';
 import { exportVideo, exportPhotos, exportMockup } from './exports.js';
@@ -181,13 +181,14 @@ const IMAGE_NAME = /\.(png|jpe?g|jfif|webp|svg|pdf)$/i;
 app.addImages = async (files, at) => {
   const list = [...files].filter((f) => /^image\//.test(f.type) || isPdf(f) || IMAGE_NAME.test(f.name || ''));
   for (const [i, f0] of list.entries()) {
-    let f = f0;
+    let f = f0, extra = {};
     if (isPdf(f0)) {
-      // PDF: first page → transparent PNG cropped to the logo
+      // PDF: first page → transparent PNG cropped to the logo; the PDF itself is kept for the vector mockup
       try {
         toast(t('pdfReading'));
         const r = await pdfToPng(f0);
         f = r.file;
+        extra = { pdf: await fileDataUrl(f0), pdfMap: r.map };
         if (r.pages > 1) toast(t('pdfFirstPage').replace('{n}', r.pages), 4500);
       } catch (e) {
         console.error(e);
@@ -196,7 +197,7 @@ app.addImages = async (files, at) => {
       }
     }
     const pl = at || app.editor.defaultPlacement();
-    const l = await layerFromFile(f, pl.piece, app.editor.side);
+    const l = await layerFromFile(f, pl.piece, app.editor.side, undefined, extra);
     const pc = app.g.meta.pieces.find((p) => p.id === pl.piece);
     const pw = pc.bbox[2] - pc.bbox[0], ph = pc.bbox[3] - pc.bbox[1];
     // a sensible starting size: 28 cm wide on the front/back of a top, a chest logo on the vest,

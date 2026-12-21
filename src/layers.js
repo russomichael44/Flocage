@@ -261,12 +261,15 @@ export function newShapeLayer({ piece, side = 'outside', shape = 'rect', x = 0, 
 }
 
 // file → layer (raster or SVG)
-export async function layerFromFile(file, piece, side, at) {
+export const fileDataUrl = (file) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(r.error); r.readAsDataURL(file); });
+
+// extra: kept with the asset (a logo imported from a PDF keeps the original PDF: { pdf, pdfMap })
+export async function layerFromFile(file, piece, side, at, extra = {}) {
   const isSvg = file.type === 'image/svg+xml' || /\.svg$/i.test(file.name);
-  const src = await new Promise((res) => { const r = new FileReader(); r.onload = () => res(r.result); r.readAsDataURL(file); });
+  const src = await fileDataUrl(file);
   let svgText = null;
   if (isSvg) svgText = await file.text();
-  const asset = store.addAsset(src, isSvg ? 'svg' : 'raster', svgText ? { svg: svgText } : {});
+  const asset = store.addAsset(src, isSvg ? 'svg' : 'raster', { ...(svgText ? { svg: svgText } : {}), ...extra });
   const im = await loadAssetImage(asset);
   imageReady.set(asset, im);
   let natW = im.naturalWidth || 1000, natH = im.naturalHeight || 1000;

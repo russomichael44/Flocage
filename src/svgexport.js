@@ -1,19 +1,22 @@
 // Vector artwork for the Illustrator mockup: shapes, text (converted to outlines with opentype.js) and SVG images, in cm.
 import { textLines, STAR, HEART } from './layers.js';
 import { loadOutlines } from './outlines.js';
+import { store } from './state.js';
 
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
 const n = (v) => (Math.round(v * 1000) / 1000).toString();
 // scale factors keep 8 significant digits (3 decimals would change a 200 mm text by a few tenths of a mm)
 const k8 = (v) => (+(+v).toPrecision(8)).toString();
 
-export function vectorCapable(l) {
+// pdf: the PDF mockup also takes logos imported from a PDF as vectors (their original page is embedded);
+// recoloured or halftoned pictures go as the image shown in the app
+export function vectorCapable(l, { pdf = false } = {}) {
   if (l.type === 'text' || l.type === 'shape') return true;
-  if (l.type === 'image' && l.vector) {
-    const rc = l.recolor || {};
-    return !(rc.hue || (rc.sat !== undefined && rc.sat !== 1) || rc.fill);
-  }
-  return false;
+  if (l.type !== 'image' || l.processed) return false;
+  const rc = l.recolor || {};
+  if (rc.hue || (rc.sat !== undefined && rc.sat !== 1) || rc.fill) return false;
+  if (l.vector) return true;
+  return pdf && !!store.assets.get(l.asset)?.pdf;
 }
 
 let gid = 0;
@@ -46,6 +49,18 @@ function shapeD(shape, W, H, r = 0) {
       return `M${n(R)} 0H${n(W - R)}A${n(R)} ${n(R)} 0 0 1 ${n(W)} ${n(R)}V${n(H - R)}A${n(R)} ${n(R)} 0 0 1 ${n(W - R)} ${n(H)}H${n(R)}A${n(R)} ${n(R)} 0 0 1 0 ${n(H - R)}V${n(R)}A${n(R)} ${n(R)} 0 0 1 ${n(R)} 0Z`;
     }
   }
+}
+
+// An imported SVG goes inside the mockup next to others: its class names and ids get a prefix of their own,
+// or two logos saved from Illustrator (both using .cls-1, #linear-gradient…) would take each other's colours
+function scopeSvg(txt, p) {
+  const sel = (css) => css.replace(/([^{}]+)\{/g, (m, s) => s.replace(/\.(-?[_a-zA-Z][\w-]*)/g, `.${p}$1`).replace(/#([_a-zA-Z][\w-]*)/g, `#${p}$1`) + '{');
+  return txt
+    .replace(/(<style[^>]*>)([\s\S]*?)(<\/style>)/gi, (m, a, css, b) => a + sel(css.replace(/<!\[CDATA\[|\]\]>/g, '')) + b)
+    .replace(/\sclass="([^"]*)"/g, (m, c) => ` class="${c.trim().split(/\s+/).map((k) => p + k).join(' ')}"`)
+    .replace(/\sid="([^"]*)"/g, (m, id) => ` id="${p}${id}"`)
+    .replace(/url\(\s*(['"]?)#([^)'"\s]+)\1\s*\)/g, (m, q, id) => `url(#${p}${id})`)
+    .replace(/(\s(?:xlink:)?href=")#([^"]+)"/g, (m, a, id) => `${a}#${p}${id}"`);
 }
 
 // content of one layer in its own box (0..w, 0..h, cm)
@@ -105,7 +120,7 @@ export async function layerSvg(l, defs) {
     let [vx, vy, vw, vh] = vb ? vb[1].trim().split(/[\s,]+/).map(Number) : [0, 0, parseFloat(head.match(/width="([\d.]+)/)?.[1] || l.natW), parseFloat(head.match(/height="([\d.]+)/)?.[1] || l.natH)];
     const cr = l.crop || { x0: 0, y0: 0, x1: 1, y1: 1 };
     const cvx = vx + cr.x0 * vw, cvy = vy + cr.y0 * vh, cvw = (cr.x1 - cr.x0) * vw, cvh = (cr.y1 - cr.y0) * vh;
-    const inner = txt.slice(txt.indexOf(head) + head.length, txt.lastIndexOf('</svg>'));
+    const inner = scopeSvg(txt.slice(txt.indexOf(head) + head.length, txt.lastIndexOf('</svg>')), `s${gid++}_`);
     const flip = l.flip ? `translate(${n(w)} 0) scale(-1 1) ` : '';
     // the visible part of the drawing scaled into the box, cut at the box
     const id = 'c' + gid++;

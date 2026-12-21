@@ -1,7 +1,10 @@
 // Exports: the 360° turntable video, a PDF of product photos (the user picks the views) and the Illustrator mockup
-// (real-size SVG: pattern pieces as guides, the flock artwork as vectors, one named group per placement).
+// (real-size PDF or SVG: pattern pieces as guides, the flock artwork as vectors, one named group per placement).
 import * as THREE from 'three';
-import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
+import {
+  PDFDocument, StandardFonts, rgb, pushGraphicsState, popGraphicsState, concatTransformationMatrix, moveTo, lineTo,
+  closePath, clip, endPath, rectangle, drawObject, setGraphicsState,
+} from 'pdf-lib';
 import { store } from './state.js';
 import { t, tr, getLang } from './i18n.js';
 import { h, modal, seg, toast, progressBar } from './ui.js';
@@ -205,23 +208,38 @@ async function photosPdf(app, views, o, onProgress, isCancelled) {
   return pdf.save();
 }
 
-// ------------------------------------------------------------------------------------- Illustrator mockup (SVG)
+// ------------------------------------------------------------------------------------- Illustrator mockup
+// One layout, two files. The PDF is the one to use: Illustrator and Photoshop both open it at its real size
+// (a PDF is measured in points, which no program reads differently), the artwork stays vector, and a logo
+// imported from a PDF is put back as it was in the original file (its vectors, CMYK colours and fonts).
+// The SVG is kept for other programs.
 export function exportMockup(app) {
-  const o = { pattern: true, dims: true, views: true };
+  const o = { pattern: true, dims: true, views: true, fmt: 'pdf' };
   const m = modal(t('exportMockup'), { wide: true });
   const preview = h('div.render-preview.mock-preview', { style: { minHeight: '320px' } });
   const P = placements(app);
   const list = h('div.mock-list');
-  if (!P.length) list.append(h('div.muted', {}, t('mockNone')));
-  for (const pl of P) {
-    const nv = pl.items.filter((it) => vectorCapable(it.l)).length, nr = pl.items.length - nv;
-    const kinds = [nv ? `${nv} ${t('mockVector')}` : '', nr ? `${nr} ${t('mockRaster')}` : ''].filter(Boolean).join(', ');
-    list.append(h('div.mock-row', {},
-      h('b', {}, pl.name + (pl.side === 'inside' ? ` (${t('inside').toLowerCase()})` : '')),
-      h('span.muted', {}, `${size2(pl.w, pl.h)} · ${kinds}`)));
-  }
-  let svg = null, url = null, seq = 0;
-  const save = h('button.btn.primary', { disabled: true }, t('saveSvg'));
+  const renderList = () => {
+    list.replaceChildren();
+    if (!P.length) list.append(h('div.muted', {}, t('mockNone')));
+    for (const pl of P) {
+      const nv = pl.items.filter((it) => vectorCapable(it.l, { pdf: o.fmt === 'pdf' })).length, nr = pl.items.length - nv;
+      const kinds = [nv ? `${nv} ${t('mockVector')}` : '', nr ? `${nr} ${t('mockRaster')}` : ''].filter(Boolean).join(', ');
+      list.append(h('div.mock-row', {},
+        h('b', {}, pl.name + (pl.side === 'inside' ? ` (${t('inside').toLowerCase()})` : '')),
+        h('span.muted', {}, `${size2(pl.w, pl.h)} · ${kinds}`)));
+    }
+  };
+  let svg = null, url = null, seq = 0, busy = false;
+  const save = h('button.btn.primary', { disabled: true });
+  const help = h('p.muted', { style: { marginTop: '12px', lineHeight: '1.45' } });
+  const setFormat = () => {
+    save.textContent = t(o.fmt === 'pdf' ? 'savePdf' : 'saveSvg');
+    help.textContent = t(o.fmt === 'pdf' ? 'mockHelpPdf' : 'mockHelp');
+    renderList();
+  };
+  setFormat();
+  // the preview is the SVG (same layout as the PDF)
   const build = async () => {
     const my = ++seq;
     save.disabled = true;
@@ -231,7 +249,7 @@ export function exportMockup(app) {
     if (url) URL.revokeObjectURL(url);
     url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
     preview.replaceChildren(h('img', { src: url, alt: '' }));
-    save.disabled = false;
+    save.disabled = busy;
   };
   const check = (label, key) => {
     const inp = h('input', { type: 'checkbox', checked: o[key] });
@@ -239,40 +257,109 @@ export function exportMockup(app) {
     return h('label.check', {}, inp, label);
   };
   m.body.append(h('div.render-cols', {}, preview, h('div', {},
+    h('div.row', {}, h('label', {}, t('mockFormat')),
+      seg([['pdf', t('fmtPdf')], ['svg', 'SVG']], o.fmt, (v) => { o.fmt = v; setFormat(); })),
     h('div.row', {}, h('label', {}, t('mockContent'))),
     check(t('mockPattern'), 'pattern'), check(t('mockDims'), 'dims'), check(t('mockViews'), 'views'),
-    h('div.row', {}, h('label', {}, t('mockFlock'))), list,
-    h('p.muted', { style: { marginTop: '12px', lineHeight: '1.45' } }, t('mockHelp')))));
+    h('div.row', {}, h('label', {}, t('mockFlock'))), list, help)));
   save.onclick = async () => {
-    if (!svg) return;
-    await saveBlob(new Blob([svg], { type: 'image/svg+xml' }), `${projectSlug(app)}-maquette.svg`);
-    toast(t('fileSaved'));
+    if (!svg || busy) return;
+    if (o.fmt === 'svg') {
+      await saveBlob(new Blob([svg], { type: 'image/svg+xml' }), `${projectSlug(app)}-maquette.svg`);
+      toast(t('fileSaved'));
+      return;
+    }
+    busy = true; save.disabled = true; save.textContent = t('pdfBuilding');
+    try {
+      const bytes = await mockupPdf(app, o);
+      await saveBlob(new Blob([bytes], { type: 'application/pdf' }), `${projectSlug(app)}-maquette.pdf`);
+      toast(t('fileSaved'));
+    } catch (e) {
+      console.error(e);
+      toast(t('error') + ': ' + e.message, 5000);
+    } finally {
+      busy = false; save.disabled = false; setFormat();
+    }
   };
   m.foot.append(save);
   build().catch((e) => { console.error(e); toast(t('error') + ': ' + e.message); });
 }
 
-// raster artwork (photos, recoloured images) embedded at its real size, up to 300 DPI
-async function rasterMarkup(l) {
+// raster artwork (photos, recoloured images) at its real size, up to 300 DPI; already mirrored when flipped
+function rasterCanvas(l) {
   let ppc = PPC300;
   if (l.type === 'image') {
     const im = imageReady.get(l.processed || l.asset);
     const px = (im?.naturalWidth || l.natW || 0) * ((l.crop?.x1 ?? 1) - (l.crop?.x0 ?? 0));
     if (px) ppc = Math.min(PPC300, Math.max(24, px / l.w));
   }
-  const c = renderLayer(l, ppc); // already mirrored when the layer is flipped
-  return `<image x="0" y="0" width="${nn(l.w)}" height="${nn(l.h)}" preserveAspectRatio="none" xlink:href="${c.toDataURL('image/png')}"/>`;
+  return renderLayer(l, ppc);
 }
+const rasterMarkup = (l) => `<image x="0" y="0" width="${nn(l.w)}" height="${nn(l.h)}" preserveAspectRatio="none" xlink:href="${rasterCanvas(l).toDataURL('image/png')}"/>`;
 
-// Real size: the drawing is laid out in cm and scaled to points, so Illustrator (which reads SVG user units as
-// points) and every other program open it at 1:1. The pieces sit as on the pattern screen.
-async function mockupSvg(app, o) {
-  const meta = app.g.meta, E = app.editor;
-  const PT = 72 / 2.54;
+// namespaces declared by an imported SVG (Inkscape, Illustrator…), so its content still parses inside ours
+const nsDecls = (txt) => [...new Set((String(txt || '').match(/<svg[^>]*>/i)?.[0].match(/\sxmlns:(?!xlink\b)[\w.-]+="[^"]*"/g)) || [])];
+
+// The layout, in cm from the top left corner (y down). The pieces sit as on the pattern screen.
+function mockupModel(app, o) {
+  const E = app.editor;
   const M = 3;
   const sheetW = E.sheet.w, sheetH = E.sheet.h;
   const S = (pc, x, y) => [M + pc.ox + (x - pc.bbox[0]), M + pc.oy + (pc.bbox[3] - y)];
-  const pathOf = (pc) => pc.outline.map(([x, y], i) => { const [X, Y] = S(pc, x, y); return `${i ? 'L' : 'M'}${nn(X)} ${nn(Y)}`; }).join('') + 'Z';
+  const outline = (pc) => pc.outline.map(([x, y]) => S(pc, x, y));
+  const fab = store.project.fabric;
+  const cloth = fab.mode === 'gradient' ? fab.stops.slice().sort((a, b) => a.pos - b.pos)[0].color : fab.color;
+  const name = store.project.name || t('untitled');
+  // 3D views on the right of the pattern, as tall as the pattern sheet
+  let views = null, viewsW = 0;
+  if (o.views) {
+    const shots = app.viewer.renderViews(['front', 'back'], 700, 840);
+    const vh = Math.min(sheetH, 70), vw = (vh * 700) / 840;
+    const x0 = M + sheetW + 4;
+    viewsW = 4 + vw * 2 + 2;
+    views = shots.map((c, i) => ({ c, x: x0 + i * (vw + 2), y: M, w: vw, h: vh, label: t(i ? 'views.back' : 'views.front') }));
+  }
+  const W = M * 2 + sheetW + viewsW, H = M * 2 + sheetH + 3;
+  // pattern pieces: cutting guides in the fabric colour, with their names and sizes on two lines, smaller on
+  // narrow pieces (cap panels) so neighbours do not overlap
+  const pieces = !o.pattern ? [] : E.pieces.map((pc) => {
+    const label = E.pieceLabel(pc), size = size2(pc.w, pc.h);
+    const fs = Math.max(0.5, Math.min(1.05, (pc.w + 4) / (0.56 * Math.max(label.length, size.length))));
+    return { id: pc.id, pts: outline(pc), label, size, fs, cx: M + pc.ox + pc.w / 2, y0: M + pc.oy + pc.h + 1.2 + fs };
+  });
+  // flock: one group per placement, each artwork at its place on the piece; artwork running over a seam is
+  // cut at the edge of each piece, everything else stays whole
+  const groups = [], dims = [];
+  const layers = store.project.layers;
+  for (const pl of placements(app)) {
+    const pc = E.pieceById(pl.pid);
+    if (!pc) continue;
+    const items = pl.items.slice().sort((a, b) => layers.indexOf(a.l) - layers.indexOf(b.l)).map((it) => {
+      const [X, Y] = S(pc, it.cx, it.cy);
+      return { l: it.l, X, Y, rot: it.rot, clip: it.l.wrap ? { id: pc.id, pts: outline(pc) } : null };
+    });
+    groups.push({ name: t('mockFlockId') + ' ' + pl.name + (pl.side === 'inside' ? ' ' + t('inside') : ''), items });
+    if (o.dims) {
+      const [ax, ay] = S(pc, pl.bbox[0], pl.bbox[3]), [bx, by] = S(pc, pl.bbox[2], pl.bbox[1]);
+      dims.push({ ax, ay, bx, by, text: size2(pl.w, pl.h) });
+    }
+  }
+  return {
+    W, H, name, cloth, pieces, views, groups, dims,
+    // 100 mm reference: measured in Illustrator or Photoshop it must read 100 mm (the file opened at 1:1)
+    ref: { x: M, y: M + sheetH + 1.2 },
+    info: { x: M, y: M - 1.2, text: `${name} · ${tr(app.entry.name)} · ${t('mockScale')}` },
+  };
+}
+
+const pathOf = (pts) => pts.map(([X, Y], i) => `${i ? 'L' : 'M'}${nn(X)} ${nn(Y)}`).join('') + 'Z';
+
+// SVG: drawn in cm and scaled to points. The size is given without a unit: Illustrator and Photoshop read
+// SVG units at 72 per inch (1 unit = 1 point), so the file opens at 1:1 in both (a size in "pt" is turned
+// into 96-per-inch pixels by some of them, which made everything a third bigger).
+export async function mockupSvg(app, o) {
+  const md = mockupModel(app, o);
+  const PT = 72 / 2.54;
   const used = new Set();
   const ident = (s) => {
     let id = s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'groupe';
@@ -283,73 +370,48 @@ async function mockupSvg(app, o) {
     return u;
   };
   const font = 'font-family="Arial, Helvetica, sans-serif"';
-  const defs = [];
-  const fab = store.project.fabric;
-  const cloth = fab.mode === 'gradient' ? fab.stops.slice().sort((a, b) => a.pos - b.pos)[0].color : fab.color;
-  const name = store.project.name || t('untitled');
-  // 3D views on the right of the pattern, as tall as the pattern sheet
-  let viewsW = 0, viewsG = '';
-  if (o.views) {
-    const shots = app.viewer.renderViews(['front', 'back'], 700, 840);
-    const vh = Math.min(sheetH, 70), vw = (vh * 700) / 840;
-    const x0 = M + sheetW + 4;
-    viewsW = 4 + vw * 2 + 2;
-    viewsG = `<g id="${ident(t('mockViewsId'))}">` + shots.map((c, i) => {
-      const x = x0 + i * (vw + 2);
-      return `<image x="${nn(x)}" y="${nn(M)}" width="${nn(vw)}" height="${nn(vh)}" preserveAspectRatio="xMidYMid meet" xlink:href="${c.toDataURL('image/jpeg', 0.9)}"/>`
-        + `<text x="${nn(x + vw / 2)}" y="${nn(M + vh + 1.6)}" ${font} font-size="1.1" text-anchor="middle" fill="#666666">${esc(t(i ? 'views.back' : 'views.front'))}</text>`;
-    }).join('') + '</g>';
+  const defs = [], ns = new Map(); // prefix → declaration (the first one wins)
+  let viewsG = '';
+  if (md.views) {
+    viewsG = `<g id="${ident(t('mockViewsId'))}">` + md.views.map((v) =>
+      `<image x="${nn(v.x)}" y="${nn(v.y)}" width="${nn(v.w)}" height="${nn(v.h)}" preserveAspectRatio="xMidYMid meet" xlink:href="${v.c.toDataURL('image/jpeg', 0.9)}"/>`
+      + `<text x="${nn(v.x + v.w / 2)}" y="${nn(v.y + v.h + 1.6)}" ${font} font-size="1.1" text-anchor="middle" fill="#666666">${esc(v.label)}</text>`).join('') + '</g>';
   }
-  const W = M * 2 + sheetW + viewsW, H = M * 2 + sheetH + 3;
-  // pattern pieces: cutting guides in the fabric colour, with their names and sizes
   let patternG = '';
-  if (o.pattern) {
+  if (md.pieces.length) {
     patternG = `<g id="${ident(t('mockPatternId'))}">`;
-    for (const pc of E.pieces) {
-      const label = E.pieceLabel(pc), size = size2(pc.w, pc.h);
-      // name and size on two lines, smaller on narrow pieces (cap panels) so neighbours do not overlap
-      const fs = Math.max(0.5, Math.min(1.05, (pc.w + 4) / (0.56 * Math.max(label.length, size.length))));
-      const cx = nn(M + pc.ox + pc.w / 2), y0 = M + pc.oy + pc.h + 1.2 + fs;
-      patternG += `<g id="${ident(label)}"><path d="${pathOf(pc)}" fill="${cloth}" stroke="#4d4d4d" stroke-width="0.04"/>`
-        + `<text ${font} font-size="${nn(fs)}" text-anchor="middle" fill="#666666"><tspan x="${cx}" y="${nn(y0)}">${esc(label)}</tspan><tspan x="${cx}" y="${nn(y0 + fs * 1.2)}">${size}</tspan></text></g>`;
+    for (const p of md.pieces) {
+      const cx = nn(p.cx);
+      patternG += `<g id="${ident(p.label)}"><path d="${pathOf(p.pts)}" fill="${md.cloth}" stroke="#4d4d4d" stroke-width="0.04"/>`
+        + `<text ${font} font-size="${nn(p.fs)}" text-anchor="middle" fill="#666666"><tspan x="${cx}" y="${nn(p.y0)}">${esc(p.label)}</tspan><tspan x="${cx}" y="${nn(p.y0 + p.fs * 1.2)}">${p.size}</tspan></text></g>`;
     }
     patternG += '</g>';
   }
-  // flock: one group per placement, the artwork in vectors (text converted to outlines) at its place on the piece
   const clips = new Set();
-  let flockG = '', dimsG = '';
-  const layers = store.project.layers;
-  for (const pl of placements(app)) {
-    const pc = E.pieceById(pl.pid);
-    if (!pc) continue;
+  let flockG = '';
+  for (const g of md.groups) {
     let body = '';
-    for (const it of pl.items.slice().sort((a, b) => layers.indexOf(a.l) - layers.indexOf(b.l))) {
+    for (const it of g.items) {
       const l = it.l;
       const asset = l.type === 'image' ? store.assets.get(l.asset) : null;
       let inner = vectorCapable(l) ? await layerSvg({ ...l, svg: asset?.svg }, defs) : null;
-      if (inner === null) inner = await rasterMarkup(l);
-      const [X, Y] = S(pc, it.cx, it.cy);
-      // artwork running over a seam is cut at the edge of each piece; everything else stays whole
-      const clip = l.wrap ? ` clip-path="url(#clip_${pc.id})"` : '';
-      if (l.wrap && !clips.has(pc.id)) { clips.add(pc.id); defs.push(`<clipPath id="clip_${pc.id}"><path d="${pathOf(pc)}"/></clipPath>`); }
-      body += `<g${clip}><g transform="translate(${nn(X)} ${nn(Y)}) rotate(${nn(it.rot)}) translate(${nn(-l.w / 2)} ${nn(-l.h / 2)})"${(l.opacity ?? 1) < 1 ? ` opacity="${nn(l.opacity)}"` : ''}>${inner}</g></g>`;
+      if (inner === null) inner = rasterMarkup(l);
+      else if (asset?.svg) for (const d of nsDecls(asset.svg)) { const k = d.match(/xmlns:([\w.-]+)/)[1]; if (!ns.has(k)) ns.set(k, d); }
+      const clipAttr = it.clip ? ` clip-path="url(#clip_${it.clip.id})"` : '';
+      if (it.clip && !clips.has(it.clip.id)) { clips.add(it.clip.id); defs.push(`<clipPath id="clip_${it.clip.id}"><path d="${pathOf(it.clip.pts)}"/></clipPath>`); }
+      body += `<g${clipAttr}><g transform="translate(${nn(it.X)} ${nn(it.Y)}) rotate(${nn(it.rot)}) translate(${nn(-l.w / 2)} ${nn(-l.h / 2)})"${(l.opacity ?? 1) < 1 ? ` opacity="${nn(l.opacity)}"` : ''}>${inner}</g></g>`;
     }
-    const gname = t('mockFlockId') + ' ' + pl.name + (pl.side === 'inside' ? ' ' + t('inside') : '');
-    flockG += `<g id="${ident(gname)}">${body}</g>`;
-    if (o.dims) {
-      const [ax, ay] = S(pc, pl.bbox[0], pl.bbox[3]), [bx, by] = S(pc, pl.bbox[2], pl.bbox[1]);
-      dimsG += `<rect x="${nn(ax)}" y="${nn(ay)}" width="${nn(bx - ax)}" height="${nn(by - ay)}" fill="none" stroke="#e0457b" stroke-width="0.04" stroke-dasharray="0.3 0.2"/>`
-        + `<text x="${nn((ax + bx) / 2)}" y="${nn(by + 1.3)}" ${font} font-size="0.9" text-anchor="middle" fill="#e0457b">${size2(pl.w, pl.h)}</text>`;
-    }
+    flockG += `<g id="${ident(g.name)}">${body}</g>`;
   }
-  // 100 mm reference: measured in Illustrator it must read 100 mm, which proves the file opened at 1:1
-  const ry = M + sheetH + 1.2;
-  const ref = `<g id="${ident(t('mockRefId'))}"><rect x="${nn(M)}" y="${nn(ry)}" width="10" height="0.35" fill="#111111"/>`
-    + `<text x="${nn(M)}" y="${nn(ry + 1.4)}" ${font} font-size="0.8" fill="#333333">${esc(t('mockRef'))}</text></g>`;
-  const info = `<g id="${ident('Infos')}"><text x="${nn(M)}" y="${nn(M - 1.2)}" ${font} font-size="1.2" fill="#333333">${esc(name)} · ${esc(tr(app.entry.name))} · ${esc(t('mockScale'))}</text></g>`;
+  const dimsG = md.dims.map((d) => `<rect x="${nn(d.ax)}" y="${nn(d.ay)}" width="${nn(d.bx - d.ax)}" height="${nn(d.by - d.ay)}" fill="none" stroke="#e0457b" stroke-width="0.04" stroke-dasharray="0.3 0.2"/>`
+    + `<text x="${nn((d.ax + d.bx) / 2)}" y="${nn(d.by + 1.3)}" ${font} font-size="0.9" text-anchor="middle" fill="#e0457b">${d.text}</text>`).join('');
+  const { x: rx, y: ry } = md.ref;
+  const ref = `<g id="${ident(t('mockRefId'))}"><rect x="${nn(rx)}" y="${nn(ry)}" width="10" height="0.35" fill="#111111"/>`
+    + `<text x="${nn(rx)}" y="${nn(ry + 1.4)}" ${font} font-size="0.8" fill="#333333">${esc(t('mockRef'))}</text></g>`;
+  const info = `<g id="${ident('Infos')}"><text x="${nn(md.info.x)}" y="${nn(md.info.y)}" ${font} font-size="1.2" fill="#333333">${esc(md.info.text)}</text></g>`;
   return `<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1" width="${nn(W * PT)}pt" height="${nn(H * PT)}pt" viewBox="0 0 ${nn(W * PT)} ${nn(H * PT)}">
-<title>${esc(name)}</title>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"${[...ns.values()].join('')} version="1.1" width="${nn(md.W * PT)}" height="${nn(md.H * PT)}" viewBox="0 0 ${nn(md.W * PT)} ${nn(md.H * PT)}">
+<title>${esc(md.name)}</title>
 <defs>${defs.join('')}</defs>
 <g transform="scale(${(+PT.toPrecision(10)).toString()})">
 ${info}
@@ -361,6 +423,148 @@ ${ref}
 </g>
 </svg>
 `;
+}
+
+// PDF -------------------------------------------------------------------------------------------------------
+const dataUrlBytes = (u) => {
+  const b = atob(String(u).slice(String(u).indexOf(',') + 1));
+  const out = new Uint8Array(b.length);
+  for (let i = 0; i < b.length; i++) out[i] = b.charCodeAt(i);
+  return out;
+};
+const hexRgb = (c) => {
+  let s = String(c || '').trim().replace(/^#/, '');
+  if (/^[0-9a-f]{3}$/i.test(s)) s = s.replace(/./g, (x) => x + x);
+  if (!/^[0-9a-f]{6}$/i.test(s)) return rgb(0.5, 0.5, 0.5);
+  const v = parseInt(s, 16);
+  return rgb(((v >> 16) & 255) / 255, ((v >> 8) & 255) / 255, (v & 255) / 255);
+};
+// jsPDF + svg2pdf turn the vector artwork (text outlines, shapes, SVG files) into PDF; loaded on first use
+let svgPdfLib = null;
+const svgPdf = () => (svgPdfLib ||= Promise.all([import('jspdf'), import('svg2pdf.js')]).then(([j, s]) => ({ jsPDF: j.jsPDF, svg2pdf: s.svg2pdf })));
+
+// one vector artwork as a one-page PDF exactly its size (w × h cm)
+async function vectorLayerPdf(l, asset) {
+  const PT = 72 / 2.54;
+  const defs = [];
+  const inner = await layerSvg({ ...l, svg: asset?.svg }, defs);
+  if (inner === null) return null;
+  const { jsPDF, svg2pdf } = await svgPdf();
+  const wPt = l.w * PT, hPt = l.h * PT;
+  const doc = new jsPDF({ unit: 'pt', format: [wPt, hPt], orientation: wPt > hPt ? 'landscape' : 'portrait', compress: true, putOnlyUsedFonts: true });
+  const txt = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"${nsDecls(asset?.svg).join('')} width="${wPt}" height="${hPt}" viewBox="0 0 ${l.w} ${l.h}"><defs>${defs.join('')}</defs>${inner}</svg>`;
+  const el = new DOMParser().parseFromString(txt, 'image/svg+xml').documentElement;
+  if (el.nodeName !== 'svg' || el.getElementsByTagName('parsererror').length) return null;
+  await svg2pdf(el, doc, { x: 0, y: 0, width: wPt, height: hPt });
+  return doc.output('arraybuffer');
+}
+
+// The same layout as the SVG, in a PDF page of the same size. Everything is drawn in cm from the top left,
+// through one matrix to PDF points.
+export async function mockupPdf(app, o) {
+  const md = mockupModel(app, o);
+  const PT = 72 / 2.54;
+  const pdf = await PDFDocument.create();
+  pdf.setTitle(latin(md.name));
+  pdf.setCreator('Flocage Studio');
+  pdf.setProducer('Flocage Studio');
+  const Wp = md.W * PT, Hp = md.H * PT;
+  const page = pdf.addPage([Wp, Hp]);
+  const font = await pdf.embedFont(StandardFonts.Helvetica);
+  const text = (s, x, y, size, color, middle = false) => {
+    s = latin(s);
+    const sz = size * PT;
+    page.drawText(s, { x: x * PT - (middle ? font.widthOfTextAtSize(s, sz) / 2 : 0), y: Hp - y * PT, size: sz, font, color });
+  };
+  // paths in cm, y down
+  const shape = (d, opts) => page.drawSvgPath(d, { x: 0, y: Hp, scale: PT, ...opts });
+  const grey = hexRgb('#666666');
+
+  text(md.info.text, md.info.x, md.info.y, 1.2, hexRgb('#333333'));
+  for (const p of md.pieces) {
+    shape(pathOf(p.pts), { color: hexRgb(md.cloth), borderColor: hexRgb('#4d4d4d'), borderWidth: 0.04 });
+    text(p.label, p.cx, p.y0, p.fs, grey, true);
+    text(p.size, p.cx, p.y0 + p.fs * 1.2, p.fs, grey, true);
+  }
+  const pink = hexRgb('#e0457b');
+  for (const d of md.dims) {
+    shape(`M${nn(d.ax)} ${nn(d.ay)}H${nn(d.bx)}V${nn(d.by)}H${nn(d.ax)}Z`, { borderColor: pink, borderWidth: 0.04, borderDashArray: [0.3, 0.2] });
+    text(d.text, (d.ax + d.bx) / 2, d.by + 1.3, 0.9, pink, true);
+  }
+
+  // artwork
+  const logos = new Map(); // asset → the original PDF page, embedded once
+  const logoPage = async (id) => {
+    if (logos.has(id)) return logos.get(id);
+    let emb = null;
+    try {
+      const src = await PDFDocument.load(dataUrlBytes(store.assets.get(id).pdf), { ignoreEncryption: true, updateMetadata: false });
+      if (!src.isEncrypted) {
+        const sp = src.getPage(0), mb = sp.getMediaBox();
+        // the page in its own coordinates (no shift), which the import's map is written in
+        emb = await pdf.embedPage(sp, { left: mb.x, bottom: mb.y, right: mb.x + mb.width, top: mb.y + mb.height }, [1, 0, 0, 1, 0, 0]);
+      }
+    } catch (e) { console.warn('PDF logo', e); }
+    logos.set(id, emb);
+    return emb;
+  };
+  // what to draw in the artwork's box (0..w, 0..h cm, y down): an XObject and the matrices that take it there
+  const content = async (l) => {
+    const asset = l.type === 'image' ? store.assets.get(l.asset) : null;
+    const w = l.w, h = l.h;
+    if (vectorCapable(l, { pdf: true })) {
+      try {
+        if (asset?.pdf && asset.pdfMap && !l.vector) {
+          const emb = await logoPage(l.asset);
+          if (emb) {
+            // PDF page → picture (fractions) → crop → box, mirrored when flipped; cut at the box like in the app
+            const cr = l.crop || { x0: 0, y0: 0, x1: 1, y1: 1 };
+            const kx = w / (cr.x1 - cr.x0), ky = h / (cr.y1 - cr.y0);
+            const mats = [l.flip ? [-1, 0, 0, 1, w, 0] : null, [kx, 0, 0, ky, -cr.x0 * kx, -cr.y0 * ky], asset.pdfMap].filter(Boolean);
+            return { ref: emb.ref, mats, clipBox: true };
+          }
+        } else {
+          const bytes = await vectorLayerPdf(l, asset);
+          if (bytes) {
+            const [emb] = await pdf.embedPdf(bytes, [0]);
+            return { ref: emb.ref, mats: [[1 / PT, 0, 0, -1 / PT, 0, h]] };
+          }
+        }
+      } catch (e) { console.warn('vector artwork', e); }
+    }
+    const img = await pdf.embedPng(rasterCanvas(l).toDataURL('image/png'));
+    return { ref: img.ref, mats: [[w, 0, 0, -h, 0, h]] };
+  };
+  const cm = (m) => concatTransformationMatrix(...m);
+  for (const g of md.groups) {
+    for (const it of g.items) {
+      const l = it.l;
+      const c = await content(l);
+      const name = page.node.newXObject('Art', c.ref);
+      const ops = [pushGraphicsState(), cm([PT, 0, 0, -PT, 0, Hp])];
+      if (it.clip) {
+        it.clip.pts.forEach(([x, y], i) => ops.push(i ? lineTo(x, y) : moveTo(x, y)));
+        ops.push(closePath(), clip(), endPath());
+      }
+      const a = (it.rot * Math.PI) / 180, co = Math.cos(a), si = Math.sin(a);
+      ops.push(cm([1, 0, 0, 1, it.X, it.Y]), cm([co, si, -si, co, 0, 0]), cm([1, 0, 0, 1, -l.w / 2, -l.h / 2]));
+      const op = l.opacity ?? 1;
+      if (op < 1) ops.push(setGraphicsState(page.node.newExtGState('GS', pdf.context.obj({ Type: 'ExtGState', ca: op, CA: op }))));
+      if (c.clipBox) ops.push(rectangle(0, 0, l.w, l.h), clip(), endPath());
+      for (const m of c.mats) ops.push(cm(m));
+      ops.push(drawObject(name), popGraphicsState());
+      page.pushOperators(...ops);
+    }
+  }
+
+  for (const v of md.views || []) {
+    const img = await pdf.embedJpg(v.c.toDataURL('image/jpeg', 0.9));
+    page.drawImage(img, { x: v.x * PT, y: Hp - (v.y + v.h) * PT, width: v.w * PT, height: v.h * PT });
+    text(v.label, v.x + v.w / 2, v.y + v.h + 1.6, 1.1, grey, true);
+  }
+  shape(`M${nn(md.ref.x)} ${nn(md.ref.y)}h10v0.35h-10Z`, { color: hexRgb('#111111') });
+  text(t('mockRef'), md.ref.x, md.ref.y + 1.4, 0.8, hexRgb('#333333'));
+  return pdf.save();
 }
 
 // ---------------------------------------------------------------------------------------------- turntable video
