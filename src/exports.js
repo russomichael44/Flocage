@@ -33,6 +33,8 @@ const size2 = (w, h) => {
   return `${one(w)} × ${one(h)} ${u}`;
 };
 const nn = (v) => (Math.round(v * 1000) / 1000).toString();
+// sizes of placed pictures keep 8 significant digits (they set the printed size)
+const k8 = (v) => (+(+v).toPrecision(8)).toString();
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 // pdf-lib's standard fonts only encode Latin-1
 const latin = (s) => String(s).replace(/[’‘]/g, "'").replace(/[“”]/g, '"').replace(/[–—]/g, '-').replace(/[^\x20-\xff]/g, '');
@@ -285,7 +287,65 @@ export function exportMockup(app) {
   build().catch((e) => { console.error(e); toast(t('error') + ': ' + e.message); });
 }
 
-// raster artwork (photos, recoloured images) at its real size, up to 300 DPI; already mirrored when flipped
+// Pictures go out as they came in: the bytes of the PNG or JPEG file the user imported (or the PNG an app
+// tool made from it: background removed, halftone), never redrawn, resampled or vectorised. Other formats
+// (WebP, GIF) and photos turned by their EXIF tag are the decoded picture at its own resolution, without
+// loss. null when the app changes the colours (recolour): that artwork is drawn as shown.
+function originalImage(l) {
+  if (l.type !== 'image') return null;
+  const rc = l.recolor || {};
+  if (rc.hue || (rc.sat !== undefined && rc.sat !== 1) || rc.fill) return null;
+  const id = l.processed || l.asset, a = store.assets.get(id);
+  if (!a?.src || a.kind === 'svg') return null;
+  try {
+    const bytes = dataUrlBytes(a.src), b64 = a.src.slice(a.src.indexOf(',') + 1);
+    if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return { kind: 'png', bytes, url: 'data:image/png;base64,' + b64 };
+    if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff && jpegOrientation(bytes) <= 1) return { kind: 'jpg', bytes, url: 'data:image/jpeg;base64,' + b64 };
+  } catch { /* not base64: decoded below */ }
+  const im = imageReady.get(id);
+  if (!im?.naturalWidth) return null;
+  const c = document.createElement('canvas');
+  c.width = im.naturalWidth; c.height = im.naturalHeight;
+  c.getContext('2d').drawImage(im, 0, 0);
+  const url = c.toDataURL('image/png');
+  return { kind: 'png', bytes: dataUrlBytes(url), url };
+}
+
+// EXIF orientation of a JPEG (1 = as stored)
+function jpegOrientation(b) {
+  let i = 2;
+  while (i + 10 < b.length && b[i] === 0xff) {
+    const marker = b[i + 1], len = (b[i + 2] << 8) | b[i + 3];
+    if (marker === 0xda) break;
+    if (marker === 0xe1 && b[i + 4] === 0x45 && b[i + 5] === 0x78 && b[i + 6] === 0x69 && b[i + 7] === 0x66) {
+      const t = i + 10, le = b[t] === 0x49;
+      const u16 = (o) => (le ? b[o] | (b[o + 1] << 8) : (b[o] << 8) | b[o + 1]);
+      const u32 = (o) => (le ? (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) : ((b[o] << 24) | (b[o + 1] << 16) | (b[o + 2] << 8) | b[o + 3])) >>> 0;
+      const ifd = t + u32(t + 4);
+      for (let k = 0, n = u16(ifd); k < n; k++) { const e = ifd + 2 + k * 12; if (u16(e) === 0x0112) return u16(e + 8); }
+      return 1;
+    }
+    i += 2 + len;
+  }
+  return 1;
+}
+
+// the original picture in the artwork's box: scaled so that its crop fills the box, cut at the box
+let imgClip = 0;
+function originalMarkup(l, defs) {
+  const o = originalImage(l);
+  if (!o) return null;
+  const cr = l.crop || { x0: 0, y0: 0, x1: 1, y1: 1 };
+  const kx = l.w / (cr.x1 - cr.x0), ky = l.h / (cr.y1 - cr.y0);
+  const flip = l.flip ? ` transform="translate(${nn(l.w)} 0) scale(-1 1)"` : '';
+  const image = `<g${flip}><image x="${k8(-cr.x0 * kx)}" y="${k8(-cr.y0 * ky)}" width="${k8(kx)}" height="${k8(ky)}" preserveAspectRatio="none" xlink:href="${o.url}"/></g>`;
+  if (cr.x0 <= 0 && cr.y0 <= 0 && cr.x1 >= 1 && cr.y1 >= 1) return image;
+  const id = 'img' + ++imgClip;
+  defs.push(`<clipPath id="${id}"><rect x="0" y="0" width="${k8(l.w)}" height="${k8(l.h)}"/></clipPath>`);
+  return `<g clip-path="url(#${id})">${image}</g>`;
+}
+
+// artwork the app has to draw (recoloured images) at its real size, up to 300 DPI; already mirrored when flipped
 function rasterCanvas(l) {
   let ppc = PPC300;
   if (l.type === 'image') {
@@ -395,7 +455,7 @@ export async function mockupSvg(app, o) {
       const l = it.l;
       const asset = l.type === 'image' ? store.assets.get(l.asset) : null;
       let inner = vectorCapable(l) ? await layerSvg({ ...l, svg: asset?.svg }, defs) : null;
-      if (inner === null) inner = rasterMarkup(l);
+      if (inner === null) inner = originalMarkup(l, defs) ?? rasterMarkup(l);
       else if (asset?.svg) for (const d of nsDecls(asset.svg)) { const k = d.match(/xmlns:([\w.-]+)/)[1]; if (!ns.has(k)) ns.set(k, d); }
       const clipAttr = it.clip ? ` clip-path="url(#clip_${it.clip.id})"` : '';
       if (it.clip && !clips.has(it.clip.id)) { clips.add(it.clip.id); defs.push(`<clipPath id="clip_${it.clip.id}"><path d="${pathOf(it.clip.pts)}"/></clipPath>`); }
@@ -494,6 +554,7 @@ export async function mockupPdf(app, o) {
 
   // artwork
   const logos = new Map(); // asset → the original PDF page, embedded once
+  const images = new Map(); // asset → the original picture, embedded once
   const logoPage = async (id) => {
     if (logos.has(id)) return logos.get(id);
     let emb = null;
@@ -531,6 +592,19 @@ export async function mockupPdf(app, o) {
           }
         }
       } catch (e) { console.warn('vector artwork', e); }
+    }
+    const o = originalImage(l);
+    if (o) {
+      try {
+        // the file's own picture (a JPEG goes in byte for byte), embedded once however often it is used
+        const key = l.processed || l.asset;
+        if (!images.has(key)) images.set(key, await (o.kind === 'jpg' ? pdf.embedJpg(o.bytes) : pdf.embedPng(o.bytes)));
+        const cr = l.crop || { x0: 0, y0: 0, x1: 1, y1: 1 };
+        const kx = w / (cr.x1 - cr.x0), ky = h / (cr.y1 - cr.y0);
+        // unit square of the picture (y up) → its crop filling the box (y down), mirrored when flipped
+        const mats = [l.flip ? [-1, 0, 0, 1, w, 0] : null, [kx, 0, 0, -ky, -cr.x0 * kx, ky * (1 - cr.y0)]].filter(Boolean);
+        return { ref: images.get(key).ref, mats, clipBox: true };
+      } catch (e) { console.warn('original picture', e); }
     }
     const img = await pdf.embedPng(rasterCanvas(l).toDataURL('image/png'));
     return { ref: img.ref, mats: [[w, 0, 0, -h, 0, h]] };
