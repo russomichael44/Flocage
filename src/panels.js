@@ -127,8 +127,10 @@ export class Panels {
     if (w.src === 'panel') { if (w.layers && !w.live) this.renderArtwork(); return; }
     if (w.all || w.garment || w.lang) { this.renderAll(); return; }
     if (w.layers || w.selection) {
+      // during a drag only the position and size fields follow; the layer list is rebuilt on release
+      if (w.live && this.selFields) { this.selFields(); return; }
       this.renderArtwork();
-      if (w.live && this.selFields) this.selFields(); else this.renderSelected();
+      this.renderSelected();
     }
     if (w.units) { this.renderSelected(); }
     if (w.fabric) this.renderFabric();

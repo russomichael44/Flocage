@@ -107,7 +107,31 @@ export class Viewer3D {
     };
   }
 
-  setAtlas(outsideCanvas, insideCanvas, roughCanvas) {
+  // during a drag: sends only the changed area [x, y, w, h] of an atlas to the graphics card (the whole 4096 px
+  // texture is too much to send at every move); false when the texture has to be sent whole
+  updateAtlasRegion(side, canvas, [x, y, w, h]) {
+    const tex = side === 'inside' ? this.atlasIn : this.atlasOut;
+    const r = this.renderer, gl = r.getContext(), st = r.state;
+    if (!tex || typeof WebGL2RenderingContext === 'undefined' || !(gl instanceof WebGL2RenderingContext)) return false;
+    const p = r.properties.get(tex);
+    if (!p.__webglTexture || p.__version !== tex.version || canvas.width > r.capabilities.maxTextureSize) return false;
+    const sub = this.subCanvas || (this.subCanvas = document.createElement('canvas'));
+    if (sub.width !== w || sub.height !== h) { sub.width = w; sub.height = h; }
+    sub.getContext('2d').drawImage(canvas, x, y, w, h, 0, 0, w, h);
+    st.activeTexture(gl.TEXTURE0);
+    st.bindTexture(gl.TEXTURE_2D, p.__webglTexture);
+    st.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, tex.flipY);
+    st.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, tex.premultiplyAlpha);
+    st.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
+    st.pixelStorei(gl.UNPACK_ALIGNMENT, tex.unpackAlignment);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, gl.RGBA, gl.UNSIGNED_BYTE, sub);
+    if (tex.generateMipmaps) gl.generateMipmap(gl.TEXTURE_2D);
+    this.requestRender();
+    return true;
+  }
+
+  // sides / rough: which textures changed (during a drag only the edited side is sent again)
+  setAtlas(outsideCanvas, insideCanvas, roughCanvas, { sides = ['outside', 'inside'], rough = true } = {}) {
     const mk = (c, srgb) => {
       const t = new THREE.CanvasTexture(c);
       t.flipY = false; t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
@@ -119,7 +143,9 @@ export class Viewer3D {
       for (const m of this.materials.outside) { m.map = this.atlasOut; m.roughnessMap = this.roughTex; m.needsUpdate = true; }
       for (const m of this.materials.inside) { m.map = this.atlasIn; m.roughnessMap = this.roughTex; m.needsUpdate = true; }
     } else {
-      this.atlasOut.needsUpdate = true; this.atlasIn.needsUpdate = true; this.roughTex.needsUpdate = true;
+      if (sides.includes('outside')) this.atlasOut.needsUpdate = true;
+      if (sides.includes('inside')) this.atlasIn.needsUpdate = true;
+      if (rough) this.roughTex.needsUpdate = true;
     }
     this.requestRender();
   }

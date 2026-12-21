@@ -3,7 +3,7 @@ import './style.css';
 import { store, newId } from './state.js';
 import { t, tr, getLang, setLang } from './i18n.js';
 import { loadGarment, atlasLayout, GarmentGeometry } from './garment.js';
-import { AtlasPainter } from './atlas.js';
+import { AtlasPainter, layerAtlasRect } from './atlas.js';
 import { Viewer3D } from './viewer3d.js';
 import { PatternEditor } from './pattern2d.js';
 import { Panels } from './panels.js';
@@ -97,15 +97,54 @@ function applyScene() {
 }
 
 // --------------------------------------------------------------------------------------------- atlas painting
-let paintQueued = false;
-function schedulePaint() {
-  if (paintQueued || !app.g) return;
+// While artwork is being dragged, only the area it leaves and the area it enters are redrawn and sent to the
+// graphics card (the whole texture is 4096 px), at most every LIVE_GAP ms: the pattern stays fluid under the
+// mouse or the finger and the 3D follows. Everything is redrawn when the drag ends.
+const LIVE_GAP = mobile ? 66 : 33; // ms between two 3D updates during a drag
+let paintQueued = false, liveTimer = 0, liveReadyAt = 0;
+function schedulePaint(live = false) {
+  if (!app.g) return;
+  if (live) {
+    if (liveTimer || paintQueued) return;
+    liveTimer = setTimeout(() => {
+      liveTimer = 0;
+      const t0 = performance.now();
+      paint({ live: true });
+      liveReadyAt = performance.now() + Math.max(LIVE_GAP, (performance.now() - t0) * 3);
+    }, Math.max(0, liveReadyAt - performance.now()));
+    return;
+  }
+  if (liveTimer) { clearTimeout(liveTimer); liveTimer = 0; }
+  if (paintQueued) return;
   paintQueued = true;
   requestAnimationFrame(() => { paintQueued = false; paint(); });
 }
-function paint() {
+const drawnAt = new Map(); // layer id → atlas rectangle where the last 3D update drew it
+const unionRect = (a, b) => (!a ? b : !b ? a : [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])]);
+function paint({ live = false } = {}) {
+  if (live && paintLive()) return;
   app.painter.paint(app.g, app.layout, store.project);
   app.viewer.setAtlas(app.painter.outside, app.painter.inside, app.painter.rough);
+  drawnAt.clear();
+  for (const l of store.project.layers) drawnAt.set(l.id, layerAtlasRect(app.g, app.layout, l));
+}
+function paintLive() {
+  const sel = store.selected;
+  if (!sel.length) return false;
+  const bySide = new Map();
+  for (const l of sel) {
+    const side = l.side || 'outside';
+    bySide.set(side, unionRect(unionRect(bySide.get(side), drawnAt.get(l.id)), layerAtlasRect(app.g, app.layout, l)));
+  }
+  for (const [side, rect] of bySide) {
+    if (!rect) continue;
+    const px = app.painter.paintRegion(app.g, app.layout, store.project, side, rect);
+    if (!px) continue;
+    const canvas = side === 'inside' ? app.painter.inside : app.painter.outside;
+    if (!app.viewer.updateAtlasRegion(side, canvas, px)) app.viewer.setAtlas(app.painter.outside, app.painter.inside, app.painter.rough, { sides: [side], rough: false });
+  }
+  for (const l of sel) drawnAt.set(l.id, layerAtlasRect(app.g, app.layout, l));
+  return true;
 }
 async function repaintNow() {
   await ensureImages(store.project.layers);
@@ -241,7 +280,7 @@ function onStore(w) {
     for (const l of store.project.layers) invalidateLayer(l.id);
     applyAppearance(); applyScene(); repaintNow();
   }
-  if (w.layers || w.fabric) schedulePaint();
+  if (w.layers || w.fabric) schedulePaint(!!w.live && !w.fabric);
   if (w.appearance) {
     const p = w.path || '';
     if (p.includes('wrinkles') || w.all) app.geom.update({ wrinkles: store.project.appearance.wrinkles, enabled: store.project.appearance.wrinklesOn });

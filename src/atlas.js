@@ -276,6 +276,20 @@ export function layerInstances(meta, layers) {
   return out;
 }
 
+// atlas rectangle [x0, y0, x1, y1] (atlas units) covered by a layer and its copies on the sewn neighbours
+export function layerAtlasRect(g, L, l) {
+  let r = null;
+  for (const it of layerInstances(g.meta, [l])) {
+    const pi = g.meta.pieces.findIndex((p) => p.id === it.piece);
+    if (pi < 0) continue;
+    const [X, Y] = toAtlas(L, pi, it.cx, it.cy);
+    const a = (it.rot * Math.PI) / 180, c = Math.abs(Math.cos(a)), s = Math.abs(Math.sin(a));
+    const hw = ((l.w / 2) * c + (l.h / 2) * s) * L.scale + 3, hh = ((l.w / 2) * s + (l.h / 2) * c) * L.scale + 3;
+    r = r ? [Math.min(r[0], X - hw), Math.min(r[1], Y - hh), Math.max(r[2], X + hw), Math.max(r[3], Y + hh)] : [X - hw, Y - hh, X + hw, Y + hh];
+  }
+  return r;
+}
+
 // draws one layer into an atlas context (clipped to its piece, and onto the sewn neighbours when it wraps)
 export function drawLayerOnPiece(ctx, L, g, l, ppcLimit) {
   const pieces = g.meta.pieces;
@@ -334,7 +348,31 @@ export class AtlasPainter {
     w.setTransform(1, 0, 0, 1, 0, 0);
   }
 
-  paint(g, L, project, { sides = ['outside', 'inside'] } = {}) {
+  // during a drag: redraws only `rect` (atlas units) of one side; returns the area in canvas pixels [x, y, w, h]
+  paintRegion(g, L, project, side, rect) {
+    const { fabric, appearance } = project;
+    this.paintBase(g, L, fabric, side);
+    const inside = side === 'inside';
+    const cv = inside ? this.inside : this.outside;
+    const k = cv.width / this.size;
+    const x = Math.max(0, Math.floor(rect[0] * k)), y = Math.max(0, Math.floor(rect[1] * k));
+    const x2 = Math.min(cv.width, Math.ceil(rect[2] * k)), y2 = Math.min(cv.height, Math.ceil(rect[3] * k));
+    if (x2 <= x || y2 <= y) return null;
+    const dst = cv.getContext('2d');
+    dst.save();
+    dst.setTransform(1, 0, 0, 1, 0, 0);
+    dst.beginPath(); dst.rect(x, y, x2 - x, y2 - y); dst.clip();
+    dst.globalCompositeOperation = 'source-over';
+    dst.filter = appearance.brightness !== 1 || appearance.contrast !== 1 ? `brightness(${appearance.brightness}) contrast(${appearance.contrast})` : 'none';
+    dst.drawImage(inside ? this.baseIn : this.baseOut, x, y, x2 - x, y2 - y, x, y, x2 - x, y2 - y);
+    dst.setTransform(k, 0, 0, k, 0, 0);
+    for (const l of project.layers) if (l.visible !== false && (l.side || 'outside') === side) drawLayerOnPiece(dst, L, g, l, L.scale * k);
+    dst.filter = 'none';
+    dst.restore();
+    return [x, y, x2 - x, y2 - y];
+  }
+
+  paint(g, L, project, { sides = ['outside', 'inside'], rough = true } = {}) {
     const { fabric, appearance } = project;
     const layers = project.layers.filter((l) => l.visible !== false);
     const filter = appearance.brightness !== 1 || appearance.contrast !== 1 ? `brightness(${appearance.brightness}) contrast(${appearance.contrast})` : 'none';
@@ -353,7 +391,8 @@ export class AtlasPainter {
       dst.filter = 'none';
       dst.setTransform(1, 0, 0, 1, 0, 0);
     }
-    // roughness atlas: fabric roughness, prints smoother (plastisol / DTF film)
+    // roughness atlas: fabric roughness, prints smoother (plastisol / DTF film); left as is during a drag
+    if (!rough) return;
     const R = this.rough.getContext('2d');
     const m = MATERIALS[appearance.material] || MATERIALS.cotton;
     const fr = Math.round(m.rough * 255);

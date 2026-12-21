@@ -2,7 +2,7 @@
 import { store } from './state.js';
 import { renderLayer } from './layers.js';
 import { shade, luminance, mix, layerInstances } from './atlas.js';
-import { t, tr } from './i18n.js';
+import { t, tr, getLang } from './i18n.js';
 
 const UNIT = { mm: 0.1, cm: 1, in: 2.54 };
 export const fmt = (cm, unit, d = 1) => {
@@ -28,6 +28,9 @@ export class PatternEditor {
     this.needs = true;
     this.spaceDown = false;
     this.ruler = 22;
+    this.garmentRev = 0;
+    this.fontsRev = 0;
+    document.fonts?.addEventListener?.('loadingdone', () => { this.fontsRev++; this.needs = true; });
     new ResizeObserver(() => this.resize()).observe(wrap);
     this.bind();
     const loop = () => { if (this.needs) { this.needs = false; this.draw(); } requestAnimationFrame(loop); };
@@ -36,6 +39,7 @@ export class PatternEditor {
 
   setGarment(meta) {
     this.meta = meta;
+    this.garmentRev++;
     // layout: strips (ribs) on top, sleeves, then the body pieces
     const P = meta.pieces.map((p, i) => ({ ...p, i, w: p.bbox[2] - p.bbox[0], h: p.bbox[3] - p.bbox[1] }));
     const rows = meta.layout ? meta.layout.map((r) => r.map((id) => P.find((p) => p.id === id)).filter(Boolean)) : [
@@ -143,14 +147,45 @@ export class PatternEditor {
   }
 
   draw() {
-    const ctx = this.ctx, d = this.dpr;
+    const ctx = this.ctx;
     const W = this.canvas.width, H = this.canvas.height;
-    const css = getComputedStyle(document.documentElement);
     const light = document.documentElement.classList.contains('light');
     ctx.setTransform(1, 0, 0, 1, 0, 0);
+    if (!this.meta) { ctx.fillStyle = light ? '#e9e9e6' : '#1a1d1f'; ctx.fillRect(0, 0, W, H); return; }
+    // the pieces (fill and shadow, centre lines, outlines, names) only change with the view, the fabric or the
+    // units: they are drawn once into two cached images, under and over the artwork, so moving artwork only
+    // redraws the artwork
+    const key = JSON.stringify([W, H, this.dpr, this.pan.x, this.pan.y, this.scale, this.side, light, this.grid,
+      store.project.units, store.project.fabric, getLang(), this.garmentRev, this.fontsRev]);
+    if (key !== this.staticKey) { this.staticKey = key; this.drawStatic(light); }
+    ctx.drawImage(this.under, 0, 0);
+    const layers = store.project.layers.filter((l) => (l.side || 'outside') === this.side && l.visible !== false);
+    // each layer plus its copies carried over the seams onto the neighbouring pieces
+    const insts = layerInstances(this.meta, layers);
+    for (const pc of this.pieces) {
+      ctx.save();
+      this.piecePath(ctx, pc);
+      ctx.clip();
+      for (const it of insts) if (it.piece === pc.id) this.drawLayer(ctx, it.l, it.wrapped ? it : null);
+      ctx.restore();
+    }
+    ctx.drawImage(this.over, 0, 0);
+    this.drawSelection(ctx);
+    this.drawGuides(ctx);
+    this.drawRulers(ctx, light);
+  }
+
+  drawStatic(light) {
+    const d = this.dpr, W = this.canvas.width, H = this.canvas.height;
+    const sized = (c) => { c = c || document.createElement('canvas'); if (c.width !== W) c.width = W; if (c.height !== H) c.height = H; return c; };
+    this.under = sized(this.under); this.over = sized(this.over);
+    const ctx = this.under.getContext('2d'), top = this.over.getContext('2d');
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    top.setTransform(1, 0, 0, 1, 0, 0);
+    top.clearRect(0, 0, W, H);
+    const css = getComputedStyle(document.documentElement);
     ctx.fillStyle = light ? '#e9e9e6' : '#1a1d1f';
     ctx.fillRect(0, 0, W, H);
-    if (!this.meta) return;
     const unit = store.project.units;
     // grid
     if (this.grid) {
@@ -161,68 +196,59 @@ export class PatternEditor {
         const [sx, sy] = this.toScreen(x, y); ctx.fillRect(sx * d - 1, sy * d - 1, 2, 2);
       }
     }
-    const layers = store.project.layers.filter((l) => (l.side || 'outside') === this.side && l.visible !== false);
-    // each layer plus its copies carried over the seams onto the neighbouring pieces
-    const insts = layerInstances(this.meta, layers);
     for (const pc of this.pieces) {
+      // under the artwork: the piece in the fabric colour, with its shadow
       ctx.save();
       this.piecePath(ctx, pc);
       ctx.fillStyle = this.fabricFill(ctx, pc);
       ctx.shadowColor = 'rgba(0,0,0,0.25)'; ctx.shadowBlur = 10 * d; ctx.shadowOffsetY = 2 * d;
       ctx.fill();
       ctx.restore();
-      // artwork clipped to the piece
-      ctx.save();
-      this.piecePath(ctx, pc);
-      ctx.clip();
-      for (const it of insts) if (it.piece === pc.id) this.drawLayer(ctx, it.l, it.wrapped ? it : null);
-      // centre line
+      // over the artwork: centre line, outline, name and size
+      top.save();
+      this.piecePath(top, pc);
+      top.clip();
       const base = store.project.fabric.color;
       const lum = luminance(store.project.fabric.mode === 'gradient' ? store.project.fabric.stops[0].color : base);
-      ctx.strokeStyle = lum > 0.55 ? 'rgba(0,0,0,0.25)' : 'rgba(255,255,255,0.3)';
-      ctx.setLineDash([4 * d, 4 * d]); ctx.lineWidth = d;
+      top.strokeStyle = lum > 0.55 ? 'rgba(0,0,0,0.25)' : 'rgba(255,255,255,0.3)';
+      top.setLineDash([4 * d, 4 * d]); top.lineWidth = d;
       const cx = (pc.bbox[0] + pc.bbox[2]) / 2;
       const [ax, ay] = this.toScreen(...this.toSheet(pc, cx, pc.bbox[3])), [bx, by] = this.toScreen(...this.toSheet(pc, cx, pc.bbox[1]));
-      if (pc.material !== 'rib') { ctx.beginPath(); ctx.moveTo(ax * d, ay * d); ctx.lineTo(bx * d, by * d); ctx.stroke(); }
-      ctx.setLineDash([]);
-      ctx.restore();
-      // outline
-      ctx.save();
-      this.piecePath(ctx, pc);
-      ctx.lineWidth = 1 * d; ctx.strokeStyle = light ? 'rgba(0,0,0,0.25)' : 'rgba(255,255,255,0.18)';
-      ctx.stroke();
-      ctx.restore();
-      // label
+      if (pc.material !== 'rib') { top.beginPath(); top.moveTo(ax * d, ay * d); top.lineTo(bx * d, by * d); top.stroke(); }
+      top.setLineDash([]);
+      top.restore();
+      top.save();
+      this.piecePath(top, pc);
+      top.lineWidth = 1 * d; top.strokeStyle = light ? 'rgba(0,0,0,0.25)' : 'rgba(255,255,255,0.18)';
+      top.stroke();
+      top.restore();
       const [lx, ly] = this.toScreen(pc.ox + pc.w / 2, pc.oy + pc.h);
       const fs = Math.max(9, Math.min(14, this.scale * 2.4));
-      ctx.textAlign = 'center';
-      ctx.fillStyle = light ? '#2a2d30' : '#d9dde0';
-      ctx.font = `500 ${fs * d}px Inter, sans-serif`;
+      top.textAlign = 'center';
+      top.fillStyle = light ? '#2a2d30' : '#d9dde0';
+      top.font = `500 ${fs * d}px Inter, sans-serif`;
       const name = this.pieceLabel(pc);
       // narrow pieces (cap panels): the name goes on two lines instead of running into the neighbours
       const room = (pc.w + 6) * this.scale * d;
       let lines = [name];
-      if (ctx.measureText(name).width > room && name.includes(' ')) {
+      if (top.measureText(name).width > room && name.includes(' ')) {
         const words = name.split(' ');
         let best = null;
         for (let k = 1; k < words.length; k++) {
           const a = words.slice(0, k).join(' '), b = words.slice(k).join(' ');
-          const wmax = Math.max(ctx.measureText(a).width, ctx.measureText(b).width);
+          const wmax = Math.max(top.measureText(a).width, top.measureText(b).width);
           if (!best || wmax < best.w) best = { w: wmax, l: [a, b] };
         }
         lines = best.l;
       }
-      lines.forEach((ln, k) => ctx.fillText(ln, lx * d, (ly + fs + 6 + k * fs * 1.15) * d));
+      lines.forEach((ln, k) => top.fillText(ln, lx * d, (ly + fs + 6 + k * fs * 1.15) * d));
       const extra = (lines.length - 1) * fs * 1.15;
-      ctx.fillStyle = css.getPropertyValue('--muted') || '#8d969d';
-      ctx.font = `400 ${fs * 0.86 * d}px Inter, sans-serif`;
+      top.fillStyle = css.getPropertyValue('--muted') || '#8d969d';
+      top.font = `400 ${fs * 0.86 * d}px Inter, sans-serif`;
       const dims = `${fmt(pc.w, unit, 0)} × ${fmt(pc.h, unit, 0)} ${unit}`;
       const dimsFull = `${dims} · ${tr({ fr: 'coupe 1', en: 'cut 1' })}`;
-      ctx.fillText(ctx.measureText(dimsFull).width > room ? dims : dimsFull, lx * d, (ly + fs * 2.1 + 8 + extra) * d);
+      top.fillText(top.measureText(dimsFull).width > room ? dims : dimsFull, lx * d, (ly + fs * 2.1 + 8 + extra) * d);
     }
-    this.drawSelection(ctx);
-    this.drawGuides(ctx);
-    this.drawRulers(ctx, light);
   }
 
   pieceLabel(pc) {
