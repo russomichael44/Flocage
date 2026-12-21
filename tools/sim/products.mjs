@@ -80,19 +80,11 @@ export function mergeVestFront(g) {
   const piece = (id) => g.pieces.find((q) => q.id === id);
   const fP = piece('frontP'), fN = piece('frontN');
   const seg = (pc, n) => pc.segments.find((s) => s.name === n).path;
+  // outline: both hems, then the +x half from the side seam to the neck, then the −x half from the neck down
+  const rn = (pc, suffix) => pc.segments.filter((s) => s.name !== 'hem' && s.name !== 'cf').map((s) => ({ name: s.name === 'neck' ? 'neck' + suffix : s.name, path: s.path }));
   const front = {
     id: 'front', label: { fr: 'Devant', en: 'Front' }, material: 'main',
-    segments: [
-      { name: 'hem', path: [...seg(fN, 'hem'), ...seg(fP, 'hem')] },
-      { name: 'sideP', path: seg(fP, 'sideP') },
-      { name: 'armP', path: seg(fP, 'armP') },
-      { name: 'shoulderP', path: seg(fP, 'shoulderP') },
-      { name: 'neckP', path: seg(fP, 'neck') },
-      { name: 'neckN', path: seg(fN, 'neck') },
-      { name: 'shoulderN', path: seg(fN, 'shoulderN') },
-      { name: 'armN', path: seg(fN, 'armN') },
-      { name: 'sideN', path: seg(fN, 'sideN') },
-    ],
+    segments: [{ name: 'hem', path: [...seg(fN, 'hem'), ...seg(fP, 'hem')] }, ...rn(fP, 'P'), ...rn(fN, 'N')],
   };
   const pieces = [front, ...g.pieces.filter((q) => q !== fP && q !== fN)];
   const renamed = { 'frontP.neck': 'front.neckP', 'frontN.neck': 'front.neckN', 'frontP.cf': null, 'frontN.cf': null };
@@ -102,7 +94,13 @@ export function mergeVestFront(g) {
     return v && (neg ? '-' + v : v);
   };
   // the centre front zip becomes a line inside the merged piece
-  const seams = g.seams.filter((s) => [...s.a, ...s.b].every((r) => ref(r) !== null)).map((s) => ({ ...s, a: s.a.map(ref), b: s.b.map(ref) }));
+  let seams = g.seams.filter((s) => [...s.a, ...s.b].every((r) => ref(r) !== null)).map((s) => ({ ...s, a: s.a.map(ref), b: s.b.map(ref) }));
+  // a jacket waistband is sewn to each front hem: one seam with the merged hem
+  const onHem = seams.filter((s) => s.b.length === 1 && s.b[0] === 'front.hem');
+  if (onHem.length > 1) {
+    seams = seams.filter((s) => !onHem.includes(s));
+    seams.push({ a: onHem.flatMap((s) => s.a), b: ['front.hem'], chain: true });
+  }
   const index = g.pieces.map((q) => pieces.indexOf(q === fP || q === fN ? front : q));
   return { p: g.p, pieces, seams, index };
 }

@@ -1,6 +1,6 @@
 // Sewing patterns (cm). Each piece is a closed CCW boundary made of named segments, seen from the outside of the garment.
 // Builders return { pieces, seams, place(pieceId, x, y), meta }.
-import { L, C, add, sub, mul, norm, len, pathLength, mirrorPath } from './geom2d.mjs';
+import { L, C, add, sub, mul, norm, len, pathLength, mirrorPath, densify, distToSeg } from './geom2d.mjs';
 
 const perp = (d) => [-d[1], d[0]];
 
@@ -41,7 +41,8 @@ export function bodiceHalf(p, back) {
   return parts;
 }
 
-function bodicePiece(id, label, p, back) {
+// splitNeck: the neckline is two segments, from each shoulder to the centre (a hood is sewn on each half)
+function bodicePiece(id, label, p, back, splitNeck = false) {
   const h = bodiceHalf(p, back);
   const right = [h.hem, h.side, h.arm, h.shoulder, h.neck];
   const left = mirrorPath(right); // neck centre → hem centre on the −x side
@@ -53,7 +54,7 @@ function bodicePiece(id, label, p, back) {
       { name: 'sideP', path: [right[1]] },
       { name: 'armP', path: [right[2]] },
       { name: 'shoulderP', path: [right[3]] },
-      { name: 'neck', path: [right[4], left[0]] },
+      ...(splitNeck ? [{ name: 'neckP', path: [right[4]] }, { name: 'neckN', path: [left[0]] }] : [{ name: 'neck', path: [right[4], left[0]] }]),
       { name: 'shoulderN', path: [left[1]] },
       { name: 'armN', path: [left[2]] },
       { name: 'sideN', path: [left[3]] },
@@ -246,6 +247,30 @@ function sleevePiece(id, label, p, targetCap) {
   };
 }
 
+// hood: two side pieces sewn together along the crown (from the back of the neck over the head to the front),
+// the bottom edge of each sewn to half of the neckline, from the centre front to the centre back. The front edge
+// is a hemmed opening. Left piece (worn on +x) seen from outside: x from the front edge (0) to the back, y up.
+function hoodPieces(p, neckHalfLen) {
+  const c = p.hood, H = c.h, rise = c.rise;
+  const neckPath = (W) => C([0, 0], [W * 0.4, -0.8], [W * 0.78, rise * 0.25], [W, rise]);
+  let lo = 5, hi = 60;
+  for (let i = 0; i < 50; i++) { const m = (lo + hi) / 2; if (pathLength([neckPath(m)]) < neckHalfLen) lo = m; else hi = m; }
+  const W = (lo + hi) / 2;
+  const herm = (A, ta, D, td) => { const l = len(sub(D, A)); return C(A, add(A, mul(norm(ta), l / 3)), sub(D, mul(norm(td), l / 3)), D); };
+  const B = [W, rise], K1 = [W + c.back, rise + 12], K2 = [W * 0.52, H], T = [0.6, H - 2.6];
+  const crown = [herm(B, [0.45, 1], K1, [0, 1]), herm(K1, [0, 1], K2, [-1, 0]), herm(K2, [-1, 0], T, [-0.55, -1])];
+  const right = [neckPath(W), ...crown, L(T, [0, 0])];
+  const m = mirrorPath(right); // front edge, crown (top → back), neck (back → front) on the −x side
+  const crownPts = densify(crown, 24);
+  const common = { material: 'main', hoodW: W, crownPts };
+  return [
+    { id: 'hoodP', label: { fr: 'Capuche gauche', en: 'Hood left' }, ...common,
+      segments: [{ name: 'neck', path: [right[0]] }, { name: 'crown', path: crown }, { name: 'hem', path: [right[4]] }] },
+    { id: 'hoodN', label: { fr: 'Capuche droite', en: 'Hood right' }, ...common,
+      segments: [{ name: 'hem', path: [m[0]] }, { name: 'crown', path: [m[1], m[2], m[3]] }, { name: 'neck', path: [m[4]] }] },
+  ];
+}
+
 function ribPiece(id, label, length, width, material = 'rib') {
   return {
     id, label, material, ribLen: length, ringLen: length,
@@ -340,6 +365,12 @@ export const SIZES = {
   poloLong: { length: 74, chestHalf: 27, hemHalf: 27, armDepth: 25, shoulderHalf: 23.2, shoulderDrop: 4.6, neckHalf: 9.3,
     neckDropFront: 8.0, neckDropBack: 2.2, frontCross: 21.6, backCross: 22.4, sleeveLen: 49, bicepHalf: 18.2, sleeveHemHalf: 11,
     capEase: 1.0, cuff: { len: 21, h: 6 }, placket: { w: 3.2, len: 15 }, collar: { stand: 2.8, fall: 4.0, flare: 1.12, flareSide: 1.5, ratio: 0.97, tip: 1.4 } },
+  // oversized hoodie: dropped shoulders, fleece, two-piece hood, kangaroo pocket, rib cuffs and waistband
+  hoodie: { length: 70, chestHalf: 30, hemHalf: 30, armDepth: 27.5, shoulderHalf: 27, shoulderDrop: 4.0, neckHalf: 10,
+    neckDropFront: 9.5, neckDropBack: 2.5, frontCross: 25.4, backCross: 26.2, sleeveLen: 47, bicepHalf: 21, sleeveHemHalf: 13,
+    capEase: 1.0, cuff: { len: 21, h: 7 }, waistband: { h: 7, ratio: 0.86 },
+    hood: { h: 35, back: 2.6, rise: 4, ratio: 1.0, side: 9.8, front: 10 },
+    pocket: { top: 21, topHalf: 10.5, sideHalf: 15.5, openTo: 9, bottom: 0.8 } },
   sweat: { length: 70, chestHalf: 28.5, hemHalf: 28.5, armDepth: 26.5, shoulderHalf: 25, shoulderDrop: 4.2, neckHalf: 9.6,
     neckDropFront: 9.0, neckDropBack: 2.4, frontCross: 23.2, backCross: 24, sleeveLen: 58, bicepHalf: 20, sleeveHemHalf: 12.5,
     capEase: 1.0, neckRib: 2.8, ribRatio: 0.88, cuff: { len: 21, h: 7 }, waistband: { h: 7, ratio: 0.88 } },
@@ -350,8 +381,8 @@ export function buildTop(p, opts = {}) {
   const pieces = [];
   const seams = [];
   const split = !!p.sidePanel;
-  const front = p.placket ? poloFrontPiece(p) : bodicePiece('front', 'Devant', p, false);
-  const back = bodicePiece('back', 'Dos', p, true);
+  const front = p.placket ? poloFrontPiece(p) : bodicePiece('front', 'Devant', p, false, !!p.hood);
+  const back = bodicePiece('back', 'Dos', p, true, !!p.hood);
   pieces.push(front, back);
   // armhole lengths for the sleeve cap
   const armF = pathLength(front.segments.find((s) => s.name === 'armP').path);
@@ -372,6 +403,8 @@ export function buildTop(p, opts = {}) {
     const neckLen = segLenOf(front, 'neckP') + segLenOf(front, 'neckN') + segLenOf(back, 'neck') + p.placket.w;
     const hpsU = (p.placket.w / 2 + segLenOf(front, 'neckP')) / neckLen;
     pieces.push(...collarPieces(neckLen * p.collar.ratio, p.collar, hpsU));
+  } else if (p.hood) {
+    pieces.push(...hoodPieces(p, (segLenOf(front, 'neckP') + segLenOf(back, 'neckP')) * p.hood.ratio));
   } else {
     const ribLen = (segLenOf(front, 'neck') + segLenOf(back, 'neck')) * p.ribRatio;
     pieces.push(ribPiece('neckRib', 'Bord-côte encolure', ribLen, p.neckRib));
@@ -406,6 +439,11 @@ export function buildTop(p, opts = {}) {
     seams.push({ a: ['collarStand.attach'], b: ['-placket.topP', '-front.neckP', '-back.neck', '-front.neckN', '-placket.topN'], chain: true });
     seams.push({ a: ['collarStand.endA'], b: ['collarStand.endB'] });
     seams.push({ a: ['collar.inner'], b: ['collarStand.fold'], fold: true });
+  } else if (p.hood) {
+    // each hood half from the centre front to the centre back (the back is turned: its pattern −x half is on +X)
+    seams.push({ a: ['hoodP.neck'], b: ['-front.neckP', '-back.neckN'], chain: true });
+    seams.push({ a: ['hoodN.neck'], b: ['-back.neckP', '-front.neckN'], chain: true });
+    seams.push({ a: ['hoodP.crown'], b: ['hoodN.crown'] });
   } else {
     seams.push({ a: ['neckRib.endA'], b: ['neckRib.endB'] });
     seams.push({ a: ['neckRib.attach'], b: ['-back.neck', '-front.neck'], chain: true });
@@ -468,6 +506,25 @@ export function placeTop(g, pose) {
         const out = pieceId === 'collar' ? 0.5 + d * 0.3 : 0;
         const yy = neckY - drop - 0.8 + up * 0.95 + (pieceId === 'collar' ? 0.2 - d * 0.92 : 0);
         return [(rx + out) * Math.cos(phi), yy, -0.4 + (rz + out) * Math.sin(phi)];
+      }
+      case 'hoodP': case 'hoodN': {
+        // the bottom follows the neckline (front → side → back), higher up the hood stands up on each side of the
+        // head, closing toward the crown seam (the simulation then pushes it down onto the back)
+        const sgn = pieceId === 'hoodP' ? 1 : -1;
+        const pc = g.pieces.find((q) => q.id === pieceId);
+        const u = sgn * x, c = p.hood;
+        const fr = Math.min(1, Math.max(0, u / pc.hoodW));
+        const phi = Math.PI / 2 - fr * Math.PI;
+        const f = Math.sin(phi);
+        const drop = f > 0 ? p.neckDropFront * Math.pow(f, 1.5) : p.neckDropBack * Math.pow(-f, 1.5);
+        const r0 = p.neckHalf;
+        const ring = [sgn * (r0 + 0.3) * Math.cos(phi), neckY - drop + y, -0.4 + (f > 0 ? r0 + 0.8 + drop * 0.3 : r0 + 0.5) * Math.sin(phi)];
+        let d = Infinity;
+        for (let k = 1; k < pc.crownPts.length; k++) d = Math.min(d, distToSeg([u, y], pc.crownPts[k - 1], pc.crownPts[k]));
+        const t = Math.min(1, d / 7), taper = t * t * (3 - 2 * t);
+        const side = [sgn * c.side * taper, neckY - p.neckDropFront + y, c.front - u];
+        const w0 = Math.min(1, Math.max(0, (y - 1) / 9)), w = w0 * w0 * (3 - 2 * w0);
+        return [ring[0] + (side[0] - ring[0]) * w, ring[1] + (side[1] - ring[1]) * w, ring[2] + (side[2] - ring[2]) * w];
       }
       case 'neckRib': {
         const L = g.pieces.find((pc) => pc.id === 'neckRib').ribLen;

@@ -1,4 +1,4 @@
-// Renders the model picker thumbnails: node tools/preview/thumbs.cjs http://localhost:5173/
+// Renders the model picker thumbnails: node tools/preview/thumbs.cjs http://localhost:5173/ [id ...]
 const { chromium } = require('playwright');
 const fs = require('fs');
 const path = require('path');
@@ -6,7 +6,8 @@ const path = require('path');
   const url = process.argv[2] || 'http://localhost:5173/';
   const catalog = JSON.parse(fs.readFileSync(path.join(__dirname, '../../public/garments/catalog.json'), 'utf8'));
   const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
-  for (const c of catalog) {
+  const ids = process.argv.slice(3);
+  for (const c of catalog.filter((g) => !ids.length || ids.includes(g.id))) {
     const ctx = await browser.newContext({ viewport: { width: 1200, height: 800 } });
     const page = await ctx.newPage();
     page.on('pageerror', (e) => console.log('pageerror', e.message));

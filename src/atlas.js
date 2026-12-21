@@ -94,6 +94,8 @@ function drawConstruction(ctx, L, g, pi, base, inside) {
   ctx.clip();
   ctx.lineCap = 'round';
   const kind = g.meta.kind;
+  // necklines in two halves under a collar or a hood (zipped vest and jacket, hoodie) get the cover stitch too
+  const neckSplit = kind === 'vest' || kind === 'jacket' || g.meta.pieces.some((q) => q.id === 'hoodP');
   for (const sg of pc.segments) {
     if (sg.sewn && sg.flag === 'fold') continue; // a folded edge (collar fall) has no seam
     if (sg.sewn) {
@@ -104,7 +106,7 @@ function drawConstruction(ctx, L, g, pi, base, inside) {
       strokePoly(ctx, L, pi, sg.pts);
       ctx.filter = 'none';
       // cover stitch under the neck rib
-      if (!inside && (sg.name === 'neck' || (kind === 'vest' && /^neck[PN]$/.test(sg.name)))) {
+      if (!inside && (sg.name === 'neck' || (neckSplit && /^neck[PN]$/.test(sg.name)))) {
         ctx.strokeStyle = thread; ctx.lineWidth = Math.max(1, 0.05 * s);
         ctx.setLineDash([0.28 * s, 0.14 * s]);
         strokePoly(ctx, L, pi, offsetPolyline(sg.pts, 0.65));

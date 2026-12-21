@@ -3,13 +3,15 @@ import { SIZES, buildTop, placeTop, collarCoords } from './patterns.mjs';
 import { BODIES, buildSDF, mannequinInside, hangerCurve, hangerInside, unionInside, slabInside } from './body.mjs';
 import { assemble, simulate } from './cloth.mjs';
 import { weldGroups, snapWelds, smoothCopy, vertexNormals, bakeAO, freeEdges, writeGarment } from './export.mjs';
-import { densify, distToPoly, pointInPoly } from './geom2d.mjs';
+import { densify, distToPoly, pointInPoly, C } from './geom2d.mjs';
 import { VEST, buildVest, placeVest, mergeVestFront, quiltLines, puffAmount, TOTE, buildTote, placeTote, toteInside, CAP, buildCap, placeCap, capDome } from './products.mjs';
+import { JACKET, buildJacket, placeJacket, weltPockets } from './jacket.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const OUT = path.resolve(here, '../../public/garments');
+// GARMENT_OUT: write the models somewhere else (trial runs)
+const OUT = process.env.GARMENT_OUT ? path.resolve(process.env.GARMENT_OUT) : path.resolve(here, '../../public/garments');
 
 const args = process.argv.slice(2);
 const opt = Object.fromEntries(args.filter((a) => a.startsWith('--')).map((a) => { const [k, v] = a.slice(2).split('='); return [k, v ?? true]; }));
@@ -27,8 +29,10 @@ const POSES = {
 export const GARMENTS = [
   { id: 'tee', kind: 'top', size: 'tee', pose: ['body', 'male', { trap: true }], name: { fr: 'T-shirt manches courtes', en: 'Short sleeve T-shirt' }, cut: { fr: 'Jersey coton, col rond', en: 'Cotton jersey, crew neck' }, family: 'tee', material: 'cotton' },
   { id: 'longsleeve', kind: 'top', size: 'longSleeve', pose: ['body', 'male', { armAngle: 62, trap: true }], name: { fr: 'T-shirt manches longues', en: 'Long sleeve T-shirt' }, cut: { fr: 'Jersey coton, poignets côtelés', en: 'Cotton jersey, rib cuffs' }, family: 'longsleeve', material: 'cotton' },
+  { id: 'hoodie', kind: 'top', size: 'hoodie', pose: ['body', 'male', { armAngle: 62, trap: true }], name: { fr: 'Sweat à capuche', en: 'Hoodie' }, cut: { fr: 'Molleton, capuche et poche kangourou', en: 'Fleece, hood and kangaroo pocket' }, family: 'sweat', material: 'fleece' },
   { id: 'polo-longsleeve', kind: 'top', size: 'poloLong', pose: ['body', 'male', { armAngle: 62, neckR: 6.7, trap: true }], name: { fr: 'Polo manches longues', en: 'Long sleeve polo' }, cut: { fr: 'Piqué, col et patte boutonnée', en: 'Piqué, collar and button placket' }, family: 'polo', material: 'pique' },
   { id: 'polo', kind: 'top', size: 'polo', pose: ['body', 'male', { armAngle: 54, neckR: 6.7, trap: true }], name: { fr: 'Polo manches courtes', en: 'Short sleeve polo' }, cut: { fr: 'Piqué, col et patte boutonnée', en: 'Piqué, collar and button placket' }, family: 'polo', material: 'pique' },
+  { id: 'jacket', kind: 'jacket', pose: ['body', 'male', { armAngle: 62, neckR: 7.0, trap: true }], name: { fr: 'Veste zippée', en: 'Zip jacket' }, cut: { fr: 'Maille sport, manches raglan, col montant', en: 'Sport knit, raglan sleeves, stand collar' }, family: 'jacket', material: 'sport', noSelf: true },
   { id: 'puffer-vest', kind: 'vest', pose: ['body', 'male', { armAngle: 66, neckR: 7.0, torsoDepth: 15, fill: 0.14 }], name: { fr: 'Doudoune sans manches', en: 'Puffer vest' }, cut: { fr: 'Nylon matelassé, col montant zippé', en: 'Quilted nylon, zipped stand collar' }, family: 'vest', material: 'nylon' },
   { id: 'tote', kind: 'tote', name: { fr: 'Tote bag', en: 'Tote bag' }, cut: { fr: 'Toile de coton 38 × 42 cm', en: 'Cotton canvas 38 × 42 cm' }, family: 'bag', material: 'canvas' },
   { id: 'cap', kind: 'cap', name: { fr: 'Casquette', en: 'Cap' }, cut: { fr: '6 panneaux, visière incurvée', en: '6 panels, curved brim' }, family: 'cap', material: 'twill' },
@@ -61,6 +65,12 @@ function setupKind(def) {
     const pose = POSES[poseName](bodyName, extra || {});
     const place = def.kind === 'vest' ? placeVest(g, pose) : placeTop(g, pose);
     return { p, g, pose, poseName, bodyName, place, h: 0.9 };
+  }
+  if (def.kind === 'jacket') {
+    const g = buildJacket(JACKET);
+    const [poseName, bodyName, extra] = def.pose;
+    const pose = POSES[poseName](bodyName, extra || {});
+    return { p: JACKET, g, pose, poseName, bodyName, place: placeJacket(g, pose), h: 0.9 };
   }
   if (def.kind === 'tote') { const g = buildTote(TOTE); return { p: TOTE, g, pose: { kind: 'tote' }, poseName: 'flat', bodyName: null, place: placeTote(g), h: 0.75 }; }
   if (def.kind === 'cap') { const g = buildCap(CAP); return { p: CAP, g, pose: { kind: 'cap' }, poseName: 'object', bodyName: null, place: placeCap(g), h: 0.5 }; }
@@ -111,6 +121,20 @@ function decorations(def, g, pc, outline) {
     deco.push({ t: 'edge', pts: r2([[0.05, pl], [0.05, 1.1]]) });
     for (const by of poloButtons(p)) deco.push({ t: 'buttonhole', x: 0.05, y: by, l: 1.5 });
   }
+  if (p.pocket && pc.id === 'front') deco.push(...(def.kind === 'jacket' ? weltPockets(p.pocket) : kangarooPocket(p.pocket)));
+  if (def.kind === 'jacket') {
+    // zip topstitching on each side of the centre front, and along the top of the stand collar
+    if (pc.id === 'front') {
+      const top = p.length - p.neckDropFront - 0.4;
+      for (const sgn of [1, -1]) deco.push({ t: 'stitch', pts: r2([[sgn * 0.9, 0.3], [sgn * 0.9, top]]) });
+    }
+    if (pc.id === 'collar') deco.push({ t: 'stitch', pts: r2([[0.3, p.collarH - 0.35], [pc.ringLen - 0.3, p.collarH - 0.35]]) });
+  }
+  if (pc.id.startsWith('hood')) {
+    // hemmed opening: twin needle stitching along the front edge
+    const q = pts('hem');
+    deco.push({ t: 'stitch', pts: r2(offsetIn(q, 1.6)) }, { t: 'stitch', pts: r2(offsetIn(q, 2.2)) });
+  }
   if (def.kind === 'vest' && pc.id !== 'collar' || pc.id === 'collar' && def.kind === 'vest') {
     for (const y of quiltLines(pc, p)) { const l = lineAcross(outline, y); if (l) deco.push({ t: 'quilt', pts: r2(l) }); }
     // elastic binding on the free edges
@@ -153,6 +177,30 @@ function decorations(def, g, pc, outline) {
     }
     if (pc.id === 'strap') deco.push({ t: 'stitch', pts: r2([[0, 0.25], [p.archW * 2, 0.25]]) }, { t: 'stitch', pts: r2([[0, p.strapH - 0.25], [p.archW * 2, p.strapH - 0.25]]) });
   }
+  return deco;
+}
+
+// kangaroo pocket of the hoodie, a patch on the lower front: sewn along the top and the sides, open on the two
+// slanted edges, caught in the waistband seam at the bottom
+function kangarooPocket(k) {
+  const right = densify([C([k.topHalf, k.top], [k.topHalf + 2.6, k.top - 0.5], [k.sideHalf, k.top - 4.5], [k.sideHalf, k.openTo])], 16);
+  const opening = (sgn) => right.map(([x, y]) => [sgn * x, y]);
+  const sideP = [[k.sideHalf, k.openTo], [k.sideHalf, k.bottom]], sideN = sideP.map(([x, y]) => [-x, y]);
+  const top = [[-k.topHalf, k.top], [k.topHalf, k.top]];
+  const deco = [];
+  // the patch stands a little off the front: soft shadow just outside its sewn edges, a crisp edge all around
+  for (const e of [top, sideP, sideN]) deco.push({ t: 'shadow', pts: r2(e.map(([x, y]) => [x + Math.sign(x) * (e === top ? 0 : 0.25), y + (e === top ? 0.25 : 0)])) });
+  for (const e of [top, opening(1), opening(-1), sideP, sideN]) deco.push({ t: 'edge', pts: r2(e) });
+  // the openings: dark gap under the folded edge, and its hem stitching
+  for (const sgn of [1, -1]) {
+    const o = opening(sgn);
+    deco.push({ t: 'shadow', pts: r2(o.map(([x, y]) => [x - sgn * 0.35, y - 0.2])) });
+    deco.push({ t: 'stitch', pts: r2(o.map(([x, y]) => [x - sgn * 1.3, y - 0.6])) });
+  }
+  // topstitching along the sewn edges
+  deco.push({ t: 'stitch', pts: r2([[-k.topHalf + 0.4, k.top - 0.5], [k.topHalf - 0.4, k.top - 0.5]]) });
+  deco.push({ t: 'stitch', pts: r2([[k.sideHalf - 0.5, k.openTo - 0.4], [k.sideHalf - 0.5, k.bottom + 0.2]]) });
+  deco.push({ t: 'stitch', pts: r2([[-k.sideHalf + 0.5, k.openTo - 0.4], [-k.sideHalf + 0.5, k.bottom + 0.2]]) });
   return deco;
 }
 
@@ -216,6 +264,15 @@ export async function buildGarment(def, hOverride) {
       { name: 'relax', frames: fast ? 60 : 120, gravity: true, damping: 0.93, bend: 0.07, friction: 0.35, compress: 1.0 },
     ];
   }
+  // hoodie: the hood is sewn standing up, then pushed back and down so that it lies on the back, as worn down
+  let accelMask = null;
+  if (g.pieces.some((q) => q.id === 'hoodP')) {
+    accelMask = new Uint8Array(asm.N);
+    for (let i = 0; i < asm.N; i++) if (g.pieces[asm.pieceOf[i]].id.startsWith('hood')) accelMask[i] = 1;
+    phases.splice(1, 0,
+      { name: 'hoodBack', frames: 60, gravity: true, accel: [0, +981, -700], damping: 0.95, bend: 0.07, friction: 0.1, compress: 1.0 },
+      { name: 'hoodDown', frames: 80, gravity: true, accel: [0, 0, -250], damping: 0.95, bend: 0.07, friction: 0.1, compress: 1.0 });
+  }
   if (opt.only) phases.splice(+opt.only);
   let pinned = null;
   if (def.kind === 'cap') {
@@ -248,12 +305,13 @@ export async function buildGarment(def, hOverride) {
     };
   }
   simulate(asm, sdf, {
-    h, phases, thickness: def.kind === 'cap' ? 0.2 : 0.28, substeps: 12, pinned, constrain,
+    h, phases, thickness: def.kind === 'cap' ? 0.2 : 0.28, substeps: 12, pinned, constrain, accelMask, selfCollision: !def.noSelf,
     stiffen: (k, a) => {
       for (let i = 0; i < a.N; i++) {
         const pc = g.pieces[a.pieceOf[i]];
         const [, y] = a.all2d[i];
         if (def.kind === 'vest') { k[i] = 14; continue; }
+        if (def.kind === 'jacket') { k[i] = pc.material === 'rib' ? 2.5 : pc.id === 'collar' ? 8 : 1.6; continue; }
         if (def.kind === 'tote') { k[i] = pc.id.startsWith('handle') ? 6 : 2.5; continue; }
         if (def.kind === 'cap') { k[i] = pc.structured ? 3 : 2; continue; }
         if (pc.material === 'rib') k[i] = 2.5;
@@ -261,6 +319,8 @@ export async function buildGarment(def, hOverride) {
         else if ((pc.id === 'front' || pc.id === 'back' || pc.id.startsWith('side')) && y < 2.6 && !p.waistband) k[i] = 3.5;
         else if (pc.id.startsWith('sleeve') && y < 2.6 && !p.cuff) k[i] = 3.5;
         if (pc.id === 'collarStand') k[i] = 8;
+        // lined hood, firmer along the hemmed opening
+        if (pc.id.startsWith('hood')) k[i] = Math.abs(a.all2d[i][0]) < 2.6 ? 9 : 6;
         if (pc.id === 'collar') k[i] = 5; // knitted polo collars are firm: the fall lies flat instead of crumpling
       }
     },
@@ -337,7 +397,7 @@ export async function buildGarment(def, hOverride) {
   for (let i = 0; i < asm.N; i++) for (let k = 0; k < 3; k++) { min[k] = Math.min(min[k], asm.pos[i * 3 + k]); max[k] = Math.max(max[k], asm.pos[i * 3 + k]); }
   // pattern shown in the app: the vest's zipped front halves become one front, like the tee's
   let pat = g, outs = outlines;
-  if (def.kind === 'vest') {
+  if (def.kind === 'vest' || def.kind === 'jacket') {
     pat = mergeVestFront(g);
     for (let i = 0; i < asm.N; i++) asm.pieceOf[i] = pat.index[asm.pieceOf[i]];
     outs = pat.pieces.map((pc) => { const o = []; for (const s of pc.segments) o.push(...densify(s.path, 24).slice(0, -1)); return o; });
@@ -378,6 +438,12 @@ export async function buildGarment(def, hOverride) {
     const chain = segV('frontP', 'cf').slice().reverse().concat(segV('collar', 'endA').slice(1));
     extras.push({ type: 'zipper', verts: chain });
   }
+  if (def.kind === 'jacket') {
+    // from the bottom of the waistband up the left front to the top of the collar
+    const segV = (pid, name) => { const pc = asm.pieces.find((q) => q.id === pid); return pc.mesh.segVerts[name].map((i) => i + pc.mesh.base); };
+    const chain = segV('waistband', 'endA').slice().reverse().concat(segV('frontP', 'cf').slice().reverse().slice(1), segV('collar', 'endB').slice().reverse().slice(1));
+    extras.push({ type: 'zipper', verts: chain });
+  }
   if (def.kind === 'cap') {
     const fr = g.pieces.find((q) => q.id === 'panelFR');
     extras.push({ type: 'capButton', r: 0.95, ...anchorAt(asm, pIdx('panelFR'), 0, fr.top - 0.05) });
@@ -385,6 +451,7 @@ export async function buildGarment(def, hOverride) {
   }
   const layouts = {
     vest: [['collar'], ['front', 'back']],
+    jacket: [['waistband'], ['collar', 'cuffN', 'cuffP'], ['sleeveBN', 'sleeveFN', 'sleeveFP', 'sleeveBP'], ['front', 'back']],
     tote: [['handleF', 'handleB'], ['front', 'back']],
     cap: [['brim', 'strap'], ['panelFL', 'panelFR', 'panelSR', 'panelBR', 'panelBL', 'panelSL']],
   };
@@ -392,16 +459,17 @@ export async function buildGarment(def, hOverride) {
   const mainPlace = {
     // left chest logo (wearer's left = +x), centred 9.5 cm from the centre front zip
     vest: { piece: 'front', x: 9.5, y: 14 },
+    jacket: { piece: 'front', x: 10, y: 16, w: 9 },
     cap: { piece: 'panelFR', seamX: true, y: 10.6, wrap: true },
   };
   // polos: left chest (wearer's left = +x), clear of the button placket
   if (p.placket) mainPlace.top = { piece: 'front', x: 9.5, y: 17, w: 9 };
-  const refWidth = def.kind === 'vest' ? p.chestHalf * 2 : def.kind === 'tote' ? p.w : def.kind === 'cap' ? 2 * (g.pieces.find((q) => q.id === 'panelFR').segments[0].path[0].d[0] - g.pieces.find((q) => q.id === 'panelFR').segments[0].path[0].a[0]) : undefined;
+  const refWidth = def.kind === 'vest' || def.kind === 'jacket' ? p.chestHalf * 2 : def.kind === 'tote' ? p.w : def.kind === 'cap' ? 2 * (g.pieces.find((q) => q.id === 'panelFR').segments[0].path[0].d[0] - g.pieces.find((q) => q.id === 'panelFR').segments[0].path[0].a[0]) : undefined;
   const meta = {
     id: def.id, name: def.name, cut: def.cut, family: def.family, kind: def.kind, pose: poseName, body: bodyName, material: def.material,
     vertexCount: asm.N, triangleCount: asm.tris.length / 3,
     bounds: { min, max }, hanger: hanger ? hanger.filter((_, i) => i % 2 === 0).map((q) => q.map((v) => +v.toFixed(2))) : null,
-    pieces, thickness: def.kind === 'vest' ? 0.42 : def.kind === 'tote' ? 0.2 : def.kind === 'cap' ? 0.16 : def.family === 'sweat' ? 0.32 : 0.16,
+    pieces, thickness: def.kind === 'vest' ? 0.42 : def.kind === 'tote' ? 0.2 : def.kind === 'cap' ? 0.16 : def.family === 'sweat' ? 0.32 : def.kind === 'jacket' ? 0.24 : 0.16,
     seams: pat.seams.map((s) => ({ a: s.a, b: s.b, ...(s.fold ? { fold: true } : {}), ...(s.zip ? { zip: true } : {}) })),
     ...(extras.length ? { extras } : {}),
     ...(layouts[def.kind] ? { layout: layouts[def.kind] } : {}),

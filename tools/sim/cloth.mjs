@@ -120,6 +120,8 @@ export function simulate(asm, sdf, opts = {}) {
       const damp = ph.damping ?? 0.985;
       const sewStep = ph.sewStep ?? 0; // max closing per substep (cm), 0 = rigid
       const bendStiff = ph.bend ?? opts.bend ?? 0.08;
+      // optional extra acceleration (cm/s²) on a subset of particles, e.g. to push a hood down onto the back
+      const acc = ph.accel && opts.accelMask ? ph.accel.map((a) => a * dt * dt) : null;
       // self collision candidates
       if (selfOn && ph.self !== false && frame % 2 === 0) {
         hash.clear();
@@ -157,6 +159,7 @@ export function simulate(asm, sdf, opts = {}) {
           const vx = (x[i3] - prev[i3]) * damp, vy = (x[i3 + 1] - prev[i3 + 1]) * damp, vz = (x[i3 + 2] - prev[i3 + 2]) * damp;
           prev[i3] = x[i3]; prev[i3 + 1] = x[i3 + 1]; prev[i3 + 2] = x[i3 + 2];
           x[i3] += vx; x[i3 + 1] += vy + grav; x[i3 + 2] += vz;
+          if (acc && opts.accelMask[i]) { x[i3] += acc[0]; x[i3 + 1] += acc[1]; x[i3 + 2] += acc[2]; }
         }
         // stretch
         for (let c = 0; c < stretch.length; c += 3) {

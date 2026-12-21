@@ -28,6 +28,20 @@
   "material": "cotton"
  },
  {
+  "id": "hoodie",
+  "name": {
+   "fr": "Sweat à capuche",
+   "en": "Hoodie"
+  },
+  "cut": {
+   "fr": "Molleton, capuche et poche kangourou",
+   "en": "Fleece, hood and kangaroo pocket"
+  },
+  "family": "sweat",
+  "kind": "top",
+  "material": "fleece"
+ },
+ {
   "id": "polo-longsleeve",
   "name": {
    "fr": "Polo manches longues",
@@ -54,6 +68,20 @@
   "family": "polo",
   "kind": "top",
   "material": "pique"
+ },
+ {
+  "id": "jacket",
+  "name": {
+   "fr": "Veste zippée",
+   "en": "Zip jacket"
+  },
+  "cut": {
+   "fr": "Maille sport, manches raglan, col montant",
+   "en": "Sport knit, raglan sleeves, stand collar"
+  },
+  "family": "jacket",
+  "kind": "jacket",
+  "material": "sport"
  },
  {
   "id": "puffer-vest",
