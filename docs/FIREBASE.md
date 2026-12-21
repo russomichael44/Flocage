@@ -1,6 +1,6 @@
 # Mise en ligne sur Firebase et codes d'utilisateur
 
-Le site **https://flocagestudio.web.app** (gratuit, formule Spark de Firebase) et les applications Windows et Android s'ouvrent avec un **code d'utilisateur**. L'**administration** (mot de passe administrateur) crée les codes : 7 jours, 15 jours, 1 mois, 3 mois, 6 mois, 12 mois ou illimité.
+Le site **https://flocagestudio.web.app** (gratuit, formule Spark de Firebase) s'ouvre avec un **code d'utilisateur**. Les applications Windows et Android s'ouvrent sans code. L'**administration** (mot de passe administrateur, sur le site et dans les applications) crée les codes : 7 jours, 15 jours, 1 mois, 3 mois, 6 mois, 12 mois ou illimité.
 
 Les codes sont enregistrés dans Firebase (base Cloud Firestore). Le mot de passe administrateur est enregistré uniquement dans Firebase Authentication, jamais dans le code du dépôt (le dépôt est public).
 
@@ -45,16 +45,16 @@ Dans Flocage Studio, seul le mot de passe est demandé.
 Ensuite, chaque modification envoyée sur la branche met le site à jour automatiquement.
 
 ### 7. Applications Windows et Android
-Après l'étape 6, publiez une nouvelle release (par exemple `v1.1.0`, voir le README). L'APK et les EXE de cette release demandent le code d'utilisateur et contiennent l'administration.
+Les applications s'ouvrent sans code. Pour avoir l'administration dans les applications (bouton clé), publiez une nouvelle release après l'étape 6 (par exemple `v1.1.0`, voir le README).
 
 ## Utilisation
 
-- **Ouvrir l'administration** : sur l'écran du code, lien **Administration** ; dans l'application, bouton **clé** en haut > **Administration**. Saisir le mot de passe administrateur.
+- **Ouvrir l'administration** : sur l'écran du code du site, lien **Administration** ; sur le site ouvert, bouton **clé** en haut > **Administration** ; dans les applications Windows et Android, bouton **clé** en haut. Saisir le mot de passe administrateur.
 - **Créer un code** : nom du client (facultatif), validité, **Créer le code**, puis **Copier le code** ou **Copier le message** (code, date de fin et adresse du site, prêt à envoyer au client).
 - La validité commence à la création du code. La liste affiche la date de fin, les jours restants et les codes expirés.
 - **Supprimer un code** (corbeille) : le client est bloqué à la vérification suivante (au lancement, puis toutes les 20 minutes).
 - Le client saisit son code une fois par appareil. Sans internet, un code déjà validé fonctionne jusqu'à sa date de fin.
-- **Bouton clé > Changer de code** : retire le code de l'appareil.
+- **Bouton clé > Changer de code** (site) : retire le code de l'appareil.
 - **Changer le mot de passe administrateur** : Firebase > Authentication > Utilisateurs, supprimer `admin@flocagestudio.web.app` puis le recréer avec le nouveau mot de passe.
 
 ## En cas de problème
