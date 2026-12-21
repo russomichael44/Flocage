@@ -57,7 +57,9 @@ jobs:
       - name: Deploy the website
         run: npx --yes firebase-tools@latest deploy --only hosting --project "$VITE_FIREBASE_PROJECT_ID" --non-interactive
       - name: Deploy the security rules of the user codes
-        run: npx --yes firebase-tools@latest deploy --only firestore:rules --project "$VITE_FIREBASE_PROJECT_ID" --non-interactive
+        run: |
+          npm install --no-save --no-audit --no-fund firebase-admin
+          node scripts/deploy-rules.mjs
       - name: Address
         run: echo "::notice::Flocage Studio is online at https://$VITE_FIREBASE_PROJECT_ID.web.app"
       - name: Remove the key
