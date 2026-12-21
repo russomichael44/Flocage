@@ -18,7 +18,15 @@ export const MATERIALS = {
   nylon:     { tile: 1.0,  normal: 0.45, rough: 0.42, sheen: 0.18, sheenRough: 0.3,  cavity: 0.22, specular: 0.85, woven: true },
   canvas:    { tile: 0.55, normal: 1.05, rough: 0.95, sheen: 0.35, sheenRough: 0.8,  cavity: 0.6,  woven: true },
   twill:     { tile: 0.42, normal: 0.95, rough: 0.86, sheen: 0.42, sheenRough: 0.65, cavity: 0.55, woven: true },
+  // rigid objects (mug, cup): no weave; `coat` = glaze or gloss over the colour, `print` = roughness of the print
+  ceramic:      { tile: 1, normal: 0, rough: 0.5,  sheen: 0, sheenRough: 1, cavity: 0, specular: 0.6, coat: 1, coatRough: 0.05, print: 0.5, rigid: true },
+  ceramicMatte: { tile: 1, normal: 0, rough: 0.62, sheen: 0, sheenRough: 1, cavity: 0, specular: 0.7, print: 0.5, rigid: true },
+  plastic:      { tile: 1, normal: 0, rough: 0.36, sheen: 0, sheenRough: 1, cavity: 0, specular: 0.85, print: 0.28, rigid: true },
+  plasticGloss: { tile: 1, normal: 0, rough: 0.16, sheen: 0, sheenRough: 1, cavity: 0, specular: 1, print: 0.14, rigid: true },
 };
+export const CLOTHS = Object.keys(MATERIALS).filter((k) => !MATERIALS[k].rigid);
+// finishes offered for each rigid object (kind)
+export const FINISHES = { mug: ['ceramic', 'ceramicMatte'], cup: ['plastic', 'plasticGloss'] };
 
 // woven structure: n warp yarns (vertical) × n weft yarns (horizontal) per tile; top(i, j) = warp over weft;
 // thick(i) / thickW(j) = relative yarn thickness (ripstop grid)
@@ -278,11 +286,28 @@ export function getFabricTextures(kind, size = 512) {
 
 // small swatch preview canvas (for the material picker)
 export function swatch(kind, colour = '#cfd3d6', size = 96) {
+  if (MATERIALS[kind]?.rigid) return glossSwatch(MATERIALS[kind], colour, size);
   const tex = getFabricTextures(kind);
   const c = document.createElement('canvas'); c.width = c.height = size;
   const ctx = c.getContext('2d');
   ctx.fillStyle = colour; ctx.fillRect(0, 0, size, size);
   ctx.globalCompositeOperation = 'multiply';
   ctx.drawImage(tex.canvases.cavity, 0, 0, size * 2, size * 2);
+  return c;
+}
+
+// rigid finish: a rounded surface under a soft box, sharp when glossy, spread when matte
+function glossSwatch(M, colour, size) {
+  const c = document.createElement('canvas'); c.width = c.height = size;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = colour; ctx.fillRect(0, 0, size, size);
+  const body = ctx.createLinearGradient(0, 0, size, 0);
+  body.addColorStop(0, 'rgba(0,0,0,0.22)'); body.addColorStop(0.35, 'rgba(0,0,0,0)'); body.addColorStop(0.7, 'rgba(0,0,0,0.05)'); body.addColorStop(1, 'rgba(0,0,0,0.3)');
+  ctx.fillStyle = body; ctx.fillRect(0, 0, size, size);
+  const r = M.coat ? M.coatRough : M.rough;
+  ctx.filter = `blur(${(0.5 + r * 26) * (size / 120)}px)`;
+  ctx.fillStyle = `rgba(255,255,255,${0.95 - r * 0.9})`;
+  ctx.fillRect(size * 0.2, -size * 0.1, size * 0.16, size * 1.2);
+  ctx.filter = 'none';
   return c;
 }

@@ -9,7 +9,7 @@ import { store } from './state.js';
 import { t, tr, getLang } from './i18n.js';
 import { h, modal, seg, toast, progressBar } from './ui.js';
 import { saveBlob, canvasToBlob } from './platform.js';
-import { layerInstances } from './atlas.js';
+import { layerInstances, isTrim } from './atlas.js';
 import { renderLayer, imageReady } from './layers.js';
 import { layerSvg, vectorCapable } from './svgexport.js';
 
@@ -41,30 +41,49 @@ const latin = (s) => String(s).replace(/[’‘]/g, "'").replace(/[“”]/g, '"
 
 // ------------------------------------------------------------------------------------------------- placements
 // one placement = everything printed on one side of one piece; bbox in pattern cm (y up), clipped to the piece
+// (a mug or a cup has two faces on the same unrolled piece: a logo on each is two placements, measured separately)
+const FACES = { front: { fr: 'devant', en: 'front' }, back: { fr: 'dos', en: 'back' } };
+const faceOf = (pc, it) => {
+  const l = it.l, x = l.piece === pc.id ? (pc.bbox[0] + pc.bbox[2]) / 2 + l.x : it.cx; // copies over the join: as the original
+  if (l.w > (pc.bbox[2] - pc.bbox[0]) / 2) return '';
+  if (pc.apex) return Math.abs(Math.atan2(x - pc.apex[0], pc.bbox[3] - l.y - pc.apex[1])) > pc.half / 2 ? 'back' : 'front';
+  if (!(pc.guides?.length > 1)) return '';
+  return Math.abs(pc.guides[0].x - x) <= Math.abs(pc.guides[1].x - x) ? 'front' : 'back';
+};
 export function placements(app) {
   const meta = app.g.meta;
   const groups = new Map();
   for (const it of layerInstances(meta, store.project.layers)) {
-    const k = it.piece + '|' + it.side;
+    const k = it.piece + '|' + it.side + '|' + faceOf(meta.pieces.find((p) => p.id === it.piece), it);
     if (!groups.has(k)) groups.set(k, []);
     groups.get(k).push(it);
   }
   const out = [];
   for (const [k, items] of groups) {
-    const [pid, side] = k.split('|');
+    const [pid, side, face] = k.split('|');
     const pc = meta.pieces.find((p) => p.id === pid);
+    // on an unrolled cone a straight logo is turned: it is measured along its own directions
+    const own = items.filter((it) => !(it.wrapped && it.l.piece === pid)); // artwork over the join counts once
+    const main = own.length ? own : items;
+    const rot = pc.apex && main.every((it) => Math.abs(it.rot - main[0].rot) < 0.01) ? main[0].rot : 0;
+    const fa = (-rot * Math.PI) / 180, fc = Math.cos(fa), fs = Math.sin(fa);
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    for (const it of items) {
+    for (const it of main) {
       const a = (-it.rot * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
       for (const [u, v] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
         const dx = (u * it.l.w) / 2, dy = (v * it.l.h) / 2;
-        const x = it.cx + dx * c - dy * s, y = it.cy + dx * s + dy * c;
+        const px = it.cx + dx * c - dy * s, py = it.cy + dx * s + dy * c;
+        const x = px * fc + py * fs, y = -px * fs + py * fc;
         x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
       }
     }
-    x0 = Math.max(x0, pc.bbox[0]); x1 = Math.min(x1, pc.bbox[2]); y0 = Math.max(y0, pc.bbox[1]); y1 = Math.min(y1, pc.bbox[3]);
+    const joined = main.length < items.length;
+    if (!rot && !joined) { x0 = Math.max(x0, pc.bbox[0]); x1 = Math.min(x1, pc.bbox[2]); y0 = Math.max(y0, pc.bbox[1]); y1 = Math.min(y1, pc.bbox[3]); }
     if (x1 - x0 < 0.05 || y1 - y0 < 0.05) continue;
-    out.push({ pid, side, pc, items, bbox: [x0, y0, x1, y1], w: x1 - x0, h: y1 - y0, name: app.editor.pieceLabel(pc) });
+    // corners of the measured box, in pattern coordinates
+    const box = [[x0, y1], [x1, y1], [x1, y0], [x0, y0]].map(([x, y]) => [x * fc - y * fs, x * fs + y * fc]);
+    const near = items.filter((it) => { const r = Math.hypot(it.l.w, it.l.h) / 2; return it.cx + r > pc.bbox[0] && it.cx - r < pc.bbox[2]; });
+    out.push({ pid, side, pc, items: near, box, w: x1 - x0, h: y1 - y0, name: app.editor.pieceLabel(pc) + (face ? ` (${tr(FACES[face])})` : '') });
   }
   const order = meta.pieces.map((p) => p.id);
   out.sort((a, b) => order.indexOf(a.pid) - order.indexOf(b.pid) || (a.side > b.side ? 1 : -1));
@@ -176,7 +195,7 @@ async function photosPdf(app, views, o, onProgress, isCancelled) {
   const name = store.project.name || t('untitled');
   const f = store.project.fabric;
   const colour = f.mode === 'gradient' ? f.stops.map((s) => s.color.toUpperCase()).join(' > ') : f.color.toUpperCase();
-  const sub = `${tr(app.entry.name)} · ${t('fabric')} ${colour} · ${t('mats.' + store.project.appearance.material)}`;
+  const sub = `${tr(app.entry.name)} · ${t(app.g.meta.rigid ? 'colour' : 'fabric')} ${colour} · ${t('mats.' + store.project.appearance.material)}`;
   const date = new Date().toLocaleDateString(getLang() === 'fr' ? 'fr-FR' : 'en-GB');
   const grey = (v) => rgb(v, v, v);
   const lb = await logoBytes();
@@ -385,7 +404,7 @@ function mockupModel(app, o) {
   const pieces = !o.pattern ? [] : E.pieces.map((pc) => {
     const label = E.pieceLabel(pc), size = size2(pc.w, pc.h);
     const fs = Math.max(0.5, Math.min(1.05, (pc.w + 4) / (0.56 * Math.max(label.length, size.length))));
-    return { id: pc.id, pts: outline(pc), label, size, fs, cx: M + pc.ox + pc.w / 2, y0: M + pc.oy + pc.h + 1.2 + fs };
+    return { id: pc.id, pts: outline(pc), fill: fab.trims && isTrim(app.g.meta, pc, false) ? fab.trimColor : cloth, label, size, fs, cx: M + pc.ox + pc.w / 2, y0: M + pc.oy + pc.h + 1.2 + fs };
   });
   // flock: one group per placement, each artwork at its place on the piece; artwork running over a seam is
   // cut at the edge of each piece, everything else stays whole
@@ -400,12 +419,12 @@ function mockupModel(app, o) {
     });
     groups.push({ name: t('mockFlockId') + ' ' + pl.name + (pl.side === 'inside' ? ' ' + t('inside') : ''), items });
     if (o.dims) {
-      const [ax, ay] = S(pc, pl.bbox[0], pl.bbox[3]), [bx, by] = S(pc, pl.bbox[2], pl.bbox[1]);
-      dims.push({ ax, ay, bx, by, text: size2(pl.w, pl.h) });
+      const pts = pl.box.map(([x, y]) => S(pc, x, y));
+      dims.push({ d: 'M' + pts.map(([x, y]) => `${nn(x)} ${nn(y)}`).join('L') + 'Z', x: (pts[0][0] + pts[2][0]) / 2, y: Math.max(...pts.map((p) => p[1])) + 1.3, text: size2(pl.w, pl.h) });
     }
   }
   return {
-    W, H, name, cloth, pieces, views, groups, dims,
+    W, H, name, pieces, views, groups, dims,
     // 100 mm reference: measured in Illustrator or Photoshop it must read 100 mm (the file opened at 1:1)
     ref: { x: M, y: M + sheetH + 1.2 },
     info: { x: M, y: M - 1.2, text: `${name} · ${tr(app.entry.name)} · ${t('mockScale')}` },
@@ -442,7 +461,7 @@ export async function mockupSvg(app, o) {
     patternG = `<g id="${ident(t('mockPatternId'))}">`;
     for (const p of md.pieces) {
       const cx = nn(p.cx);
-      patternG += `<g id="${ident(p.label)}"><path d="${pathOf(p.pts)}" fill="${md.cloth}" stroke="#4d4d4d" stroke-width="0.04"/>`
+      patternG += `<g id="${ident(p.label)}"><path d="${pathOf(p.pts)}" fill="${p.fill}" stroke="#4d4d4d" stroke-width="0.04"/>`
         + `<text ${font} font-size="${nn(p.fs)}" text-anchor="middle" fill="#666666"><tspan x="${cx}" y="${nn(p.y0)}">${esc(p.label)}</tspan><tspan x="${cx}" y="${nn(p.y0 + p.fs * 1.2)}">${p.size}</tspan></text></g>`;
     }
     patternG += '</g>';
@@ -463,8 +482,8 @@ export async function mockupSvg(app, o) {
     }
     flockG += `<g id="${ident(g.name)}">${body}</g>`;
   }
-  const dimsG = md.dims.map((d) => `<rect x="${nn(d.ax)}" y="${nn(d.ay)}" width="${nn(d.bx - d.ax)}" height="${nn(d.by - d.ay)}" fill="none" stroke="#e0457b" stroke-width="0.04" stroke-dasharray="0.3 0.2"/>`
-    + `<text x="${nn((d.ax + d.bx) / 2)}" y="${nn(d.by + 1.3)}" ${font} font-size="0.9" text-anchor="middle" fill="#e0457b">${d.text}</text>`).join('');
+  const dimsG = md.dims.map((d) => `<path d="${d.d}" fill="none" stroke="#e0457b" stroke-width="0.04" stroke-dasharray="0.3 0.2"/>`
+    + `<text x="${nn(d.x)}" y="${nn(d.y)}" ${font} font-size="0.9" text-anchor="middle" fill="#e0457b">${d.text}</text>`).join('');
   const { x: rx, y: ry } = md.ref;
   const ref = `<g id="${ident(t('mockRefId'))}"><rect x="${nn(rx)}" y="${nn(ry)}" width="10" height="0.35" fill="#111111"/>`
     + `<text x="${nn(rx)}" y="${nn(ry + 1.4)}" ${font} font-size="0.8" fill="#333333">${esc(t('mockRef'))}</text></g>`;
@@ -542,14 +561,14 @@ export async function mockupPdf(app, o) {
 
   text(md.info.text, md.info.x, md.info.y, 1.2, hexRgb('#333333'));
   for (const p of md.pieces) {
-    shape(pathOf(p.pts), { color: hexRgb(md.cloth), borderColor: hexRgb('#4d4d4d'), borderWidth: 0.04 });
+    shape(pathOf(p.pts), { color: hexRgb(p.fill), borderColor: hexRgb('#4d4d4d'), borderWidth: 0.04 });
     text(p.label, p.cx, p.y0, p.fs, grey, true);
     text(p.size, p.cx, p.y0 + p.fs * 1.2, p.fs, grey, true);
   }
   const pink = hexRgb('#e0457b');
   for (const d of md.dims) {
-    shape(`M${nn(d.ax)} ${nn(d.ay)}H${nn(d.bx)}V${nn(d.by)}H${nn(d.ax)}Z`, { borderColor: pink, borderWidth: 0.04, borderDashArray: [0.3, 0.2] });
-    text(d.text, (d.ax + d.bx) / 2, d.by + 1.3, 0.9, pink, true);
+    shape(d.d, { borderColor: pink, borderWidth: 0.04, borderDashArray: [0.3, 0.2] });
+    text(d.text, d.x, d.y, 0.9, pink, true);
   }
 
   // artwork
@@ -703,11 +722,24 @@ async function recordTurntable(viewer, W, H, dur, onProgress, isCancelled) {
   const target = viewer.center.clone();
   const fov = THREE.MathUtils.degToRad(cam.fov / 2);
   const b = viewer.meta.bounds;
-  const gh = (b.max[1] - b.min[1]) + (viewer.hanger?.visible ? 12 : 0), gw = Math.max(b.max[0] - b.min[0], b.max[2] - b.min[2]);
-  const d = Math.max((gh * 0.6) / Math.tan(fov), (gw * 0.6) / (Math.tan(fov) * cam.aspect));
-  cam.position.set(target.x, target.y + d * 0.04, target.z + d);
+  const gh = (b.max[1] - b.min[1]) + (viewer.hanger?.visible ? 12 : 0);
+  const gw = Math.max(b.max[0] - b.min[0], b.max[2] - b.min[2], viewer.meta.rigid ? viewer.turnWidth(b) : 0);
+  // (an object on a table is seen from above: its near edge comes closer to the camera)
+  const d = Math.max((gh * 0.6) / Math.tan(fov), (gw * 0.6) / (Math.tan(fov) * cam.aspect)) * (viewer.meta.rigid ? 1.12 : 1);
+  cam.position.set(target.x, target.y + d * (viewer.meta.rigid ? viewer.framing.el : 0.04), target.z + d);
   cam.lookAt(target);
   cam.updateProjectionMatrix();
+  // the prefiltered studio light belongs to the graphics context of the preview: this renderer needs its own, or the
+  // video comes out dark and without reflections
+  const pm = new THREE.PMREMGenerator(renderer);
+  const env = pm.fromEquirectangular(viewer.envEquirect).texture;
+  pm.dispose();
+  const shoot = () => {
+    const kept = viewer.scene.environment;
+    viewer.scene.environment = env;
+    renderer.render(viewer.scene, cam);
+    viewer.scene.environment = kept;
+  };
   const rot0 = 0;
   // flat garments swing (a full turn would show the edge of the board), worn garments turn 360°
   const angleAt = viewer.meta.pose === 'flat' ? (f) => Math.sin(f * Math.PI * 2) * 0.62 : (f) => f * Math.PI * 2;
@@ -726,7 +758,7 @@ async function recordTurntable(viewer, W, H, dur, onProgress, isCancelled) {
       for (let i = 0; i < frames; i++) {
         if (isCancelled()) { enc.close(); return null; }
         viewer.group.rotation.y = rot0 + angleAt(i / frames);
-        renderer.render(viewer.scene, cam);
+        shoot();
         compose();
         const vf = new VideoFrame(out, { timestamp: Math.round((i * 1e6) / fps), duration: Math.round(1e6 / fps) });
         enc.encode(vf, { keyFrame: i % 60 === 0 });
@@ -752,7 +784,7 @@ async function recordTurntable(viewer, W, H, dur, onProgress, isCancelled) {
           const f = (performance.now() - t0) / (dur * 1000);
           if (f >= 1 || isCancelled()) { res(); return; }
           viewer.group.rotation.y = rot0 + angleAt(f);
-          renderer.render(viewer.scene, cam);
+          shoot();
           compose();
           onProgress(f);
           requestAnimationFrame(step);

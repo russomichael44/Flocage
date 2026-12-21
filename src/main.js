@@ -15,6 +15,7 @@ import { saveBlob } from './platform.js';
 import { exportVideo, exportPhotos, exportMockup } from './exports.js';
 import { isPdf, pdfToPng } from './pdfimport.js';
 import { loadOutlines } from './outlines.js';
+import { adaptLayers } from './placement.js';
 
 const base = import.meta.env?.BASE_URL ?? './';
 const mobile = matchMedia('(max-width: 900px)').matches || /Android|iPhone|iPad/i.test(navigator.userAgent);
@@ -48,6 +49,10 @@ function updateTitles() {
   $('#mpCut').textContent = tr(app.entry.cut);
   const n = app.g?.meta.pieces.length || 0;
   $('#pieceCount').textContent = `${n} ${t('pieces')}`;
+  // a mug has a print template, not a sewing pattern
+  const rigid = !!app.g?.meta.rigid;
+  document.querySelector('[data-i=sewingPattern]').textContent = t(rigid ? 'printTemplate' : 'sewingPattern');
+  document.querySelectorAll('[data-i=viewPattern]').forEach((el) => { el.textContent = t(rigid ? 'viewTemplate' : 'viewPattern'); });
   document.title = `${store.project.name ? store.project.name + ' · ' : ''}Flocage Studio`;
 }
 
@@ -57,17 +62,16 @@ async function setGarment(id, { keepView = false } = {}) {
   $('#loading3d').classList.add('show');
   try {
     const g = await loadGarment(entry.id);
+    const prev = app.g?.meta;
     app.geom?.dispose();
     app.g = g; app.entry = entry;
     app.layout = atlasLayout(g.meta, ATLAS);
     app.geom = new GarmentGeometry(g, app.layout);
     store.project.garmentId = entry.id;
-    // artwork on pieces this garment does not have goes to the main print area
-    const P = g.meta.pieces;
-    const main = g.meta.mainPlace?.piece || (P.some((p) => p.id === 'front') ? 'front' : P[0].id);
-    for (const l of store.project.layers) if (!P.some((p) => p.id === l.piece)) { l.piece = main; l.x = 0; }
     app.viewer.setGarment(app.geom, g.meta);
     app.editor.setGarment(g.meta);
+    // artwork on pieces this product does not have goes to its main print area
+    adaptLayers(store.project.layers, g.meta, prev, app.editor.defaultPlacement());
     applyAppearance();
     applyScene();
     app.painter.baseKey = {};
@@ -208,7 +212,7 @@ app.addImages = async (files, at) => {
     if (!pl.wrap) target = Math.min(target, pw * 0.75);
     const k = target / l.w;
     l.w *= k; l.h *= k;
-    const hMax = kind === 'cap' ? 5.5 : ph * 0.7;
+    const hMax = pl.h || (kind === 'cap' ? 5.5 : ph * 0.7);
     if (l.h > hMax) { const k2 = hMax / l.h; l.w *= k2; l.h *= k2; }
     l.x = (pl.x || 0) + i * 2;
     l.y = at || pl.fixedY ? pl.y + i * 2 : Math.max(pl.y, l.h / 2 + (pl.piece === 'front' ? 9 : 6)) + i * 2;
@@ -239,7 +243,7 @@ app.addShape = () => {
 // text and shapes on small print areas (cap front, chest logo of the vest)
 function fitSmall(l, pl) {
   const kind = app.g.meta.kind;
-  const maxW = pl.w ? pl.w + 1 : kind === 'cap' ? 9 : kind === 'vest' ? 10 : null, maxH = kind === 'cap' ? 5.5 : 8;
+  const maxW = pl.h ? pl.w : pl.w ? pl.w + 1 : kind === 'cap' ? 9 : kind === 'vest' ? 10 : null, maxH = pl.h || (kind === 'cap' ? 5.5 : 8);
   if (pl.x) l.x = pl.x;
   if (!maxW) return;
   const k = Math.min(1, maxW / l.w, maxH / l.h);

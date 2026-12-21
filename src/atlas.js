@@ -10,13 +10,36 @@ export function piecePath(ctx, L, pi, outline) {
   ctx.closePath();
 }
 
+// the same outline pushed outwards by d pixels
+function bleedPath(ctx, L, pi, outline, d) {
+  const P = outline.map(([x, y]) => toAtlas(L, pi, x, y)), n = P.length;
+  let area = 0;
+  for (let i = 0; i < n; i++) { const a = P[i], b = P[(i + 1) % n]; area += a[0] * b[1] - b[0] * a[1]; }
+  const dir = Math.sign(area) * d;
+  const normal = (a, b) => { const x = b[1] - a[1], y = a[0] - b[0], l = Math.hypot(x, y) || 1; return [x / l, y / l]; };
+  ctx.beginPath();
+  for (let i = 0; i < n; i++) {
+    const m = normal(P[(i + n - 1) % n], P[i]), q = normal(P[i], P[(i + 1) % n]);
+    const k = dir / Math.max(0.3, 1 + m[0] * q[0] + m[1] * q[1]);
+    const x = P[i][0] + (m[0] + q[0]) * k, y = P[i][1] + (m[1] + q[1]) * k;
+    i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+  }
+  ctx.closePath();
+}
+
+// parts that take the second colour: the ribs of a garment, the inside and the handle of a mug
+export const isTrim = (meta, pc, inside) => pc.material === 'rib' || !!pc.accent || (meta.kind === 'mug' && inside);
+export const hasTrims = (meta) => meta.pieces.some((pc) => isTrim(meta, pc, false));
+
 // garment-wide vertical gradient mapped onto a piece (pattern → height fit stored in the garment)
 export function fabricStyle(ctx, L, g, pi, fabric, inside, trim) {
   const meta = g.meta;
   const pc = meta.pieces[pi];
   let col = fabric.color;
-  if (trim && fabric.trims && pc.material === 'rib') return shade(fabric.trimColor, inside ? 0.86 : 1);
-  if (fabric.mode !== 'gradient') return shade(col, inside ? 0.86 : 1);
+  // the back of a cloth is a little darker, a glaze or a dyed plastic is the same on both sides
+  const dim = inside && !meta.rigid ? 0.86 : 1;
+  if (trim && fabric.trims && isTrim(meta, pc, inside)) return shade(fabric.trimColor, dim);
+  if (fabric.mode !== 'gradient') return shade(col, dim);
   const ymin = meta.bounds.min[1], ymax = meta.bounds.max[1];
   const [a, b, c] = pc.height;
   // t(x, y) = (ymax − (a x + b y + c)) / (ymax − ymin), linear in atlas pixels
@@ -25,24 +48,36 @@ export function fabricStyle(ctx, L, g, pi, fabric, inside, trim) {
   const X0 = r.x + r.w / 2, Y0 = r.y + r.h / 2;
   const t0 = tAt(X0, Y0), tx = tAt(X0 + 1, Y0) - t0, ty = tAt(X0, Y0 + 1) - t0;
   const g2 = tx * tx + ty * ty || 1e-9;
+  if (!tx && !ty) return shade(gradientAt(fabric.stops, t0), dim); // horizontal piece (base of a mug): one colour
   const P0 = [X0 - (t0 * tx) / g2, Y0 - (t0 * ty) / g2];
   const P1 = [P0[0] + tx / g2, P0[1] + ty / g2];
   const gr = ctx.createLinearGradient(P0[0], P0[1], P1[0], P1[1]);
   const stops = fabric.stops.slice().sort((p, q) => p.pos - q.pos);
   // smooth blends: a few intermediate stops with eased mixing (the diamond handle = blend sharpness)
   for (let i = 0; i < stops.length; i++) {
-    gr.addColorStop(Math.min(1, Math.max(0, stops[i].pos)), shade(stops[i].color, inside ? 0.86 : 1));
+    gr.addColorStop(Math.min(1, Math.max(0, stops[i].pos)), shade(stops[i].color, dim));
     if (i < stops.length - 1) {
       const A = stops[i], B = stops[i + 1];
       const sharp = A.sharp ?? 0.5;
       for (let k = 1; k < 6; k++) {
         const u = k / 6;
         const e = ease(u, sharp);
-        gr.addColorStop(Math.min(1, Math.max(0, A.pos + (B.pos - A.pos) * u)), shade(mix(A.color, B.color, e), inside ? 0.86 : 1));
+        gr.addColorStop(Math.min(1, Math.max(0, A.pos + (B.pos - A.pos) * u)), shade(mix(A.color, B.color, e), dim));
       }
     }
   }
   return gr;
+}
+
+// colour of the garment-wide gradient at t (0 = top, 1 = bottom)
+export function gradientAt(list, t) {
+  const stops = list.slice().sort((p, q) => p.pos - q.pos);
+  if (t <= stops[0].pos) return stops[0].color;
+  for (let i = 0; i < stops.length - 1; i++) {
+    const A = stops[i], B = stops[i + 1];
+    if (t <= B.pos) return mix(A.color, B.color, ease((t - A.pos) / (B.pos - A.pos || 1), A.sharp ?? 0.5));
+  }
+  return stops[stops.length - 1].color;
 }
 
 function ease(u, sharp) {
@@ -84,6 +119,7 @@ function strokePoly(ctx, L, pi, pts) {
 
 // seams and topstitching (drawn in the colour atlas, they read as thread and as the slight valley of a seam)
 function drawConstruction(ctx, L, g, pi, base, inside) {
+  if (g.meta.rigid) return; // nothing is sewn on a mug or a cup
   const pc = g.meta.pieces[pi];
   const s = L.scale;
   const lum = luminance(base);
@@ -249,14 +285,16 @@ export function seamTransforms(meta) {
   return out;
 }
 
-export function drawLayerAt(ctx, L, pi, pc, l, cx, cy, rotDeg, ppcLimit, noClip = false) {
+export function drawLayerAt(ctx, L, pi, pc, l, cx, cy, rotDeg, ppcLimit, bleed = 0) {
   const [X, Y] = toAtlas(L, pi, cx, cy);
   const ppc = Math.min(ppcLimit || L.scale, L.scale);
   const can = renderLayer(l, ppc);
   ctx.save();
-  if (!noClip) { piecePath(ctx, L, pi, pc.outline); ctx.clip(); }
+  if (bleed) bleedPath(ctx, L, pi, pc.outline, bleed); else piecePath(ctx, L, pi, pc.outline);
+  ctx.clip();
   ctx.translate(X, Y);
   ctx.rotate((rotDeg * Math.PI) / 180);
+  if (l.side === 'inside') ctx.scale(-1, 1); // read from the inside, where the pattern is seen from behind
   ctx.globalAlpha = l.opacity ?? 1;
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(can, (-l.w / 2) * L.scale, (-l.h / 2) * L.scale, l.w * L.scale, l.h * L.scale);
@@ -300,14 +338,17 @@ export function drawLayerOnPiece(ctx, L, g, l, ppcLimit) {
   const pc = pieces[pi];
   const cx = (pc.bbox[0] + pc.bbox[2]) / 2 + l.x;
   const cy = pc.bbox[3] - l.y;
-  drawLayerAt(ctx, L, pi, pc, l, cx, cy, l.rot, ppcLimit);
+  const rot = l.side === 'inside' ? -l.rot : l.rot;
+  // a mug or a cup has no stitching over the join of the print: a slight bleed, or a hairline shows through it
+  const bleed = g.meta.rigid && l.wrap ? 5 : 0;
+  drawLayerAt(ctx, L, pi, pc, l, cx, cy, rot, ppcLimit, bleed);
   if (!l.wrap) return;
   for (const S of seamTransforms(g.meta)[pc.id] || []) {
     const pj = pieces.findIndex((p) => p.id === S.to);
     if (pj < 0) continue;
     const T = S.at(cx, cy);
     const nx = T.c * cx - T.s * cy + T.tx, ny = T.s * cx + T.c * cy + T.ty;
-    drawLayerAt(ctx, L, pj, pieces[pj], l, nx, ny, l.rot - (T.th * 180) / Math.PI, ppcLimit);
+    drawLayerAt(ctx, L, pj, pieces[pj], l, nx, ny, rot - (T.th * 180) / Math.PI, ppcLimit, bleed);
   }
 }
 
@@ -336,7 +377,7 @@ export class AtlasPainter {
     const w = c.getContext('2d');
     const k = c.width / this.size;
     w.setTransform(k, 0, 0, k, 0, 0);
-    w.fillStyle = shade(fabric.color, inside ? 0.86 : 1);
+    w.fillStyle = shade(fabric.color, inside && !g.meta.rigid ? 0.86 : 1);
     w.fillRect(0, 0, this.size, this.size);
     g.meta.pieces.forEach((pc, pi) => {
       const st = fabricStyle(w, L, g, pi, fabric, inside, true);
@@ -410,7 +451,7 @@ export class AtlasPainter {
     for (const l of layers) if ((l.side || 'outside') === 'outside') drawLayerOnPiece(tmp, L, g, l, L.scale / 2);
     tmp.setTransform(1, 0, 0, 1, 0, 0);
     tmp.globalCompositeOperation = 'source-in';
-    const pr = Math.round(0.58 * 255);
+    const pr = Math.round((m.print ?? 0.58) * 255);
     tmp.fillStyle = `rgb(${pr},${pr},${pr})`;
     tmp.fillRect(0, 0, this.tmp.width, this.tmp.height);
     tmp.globalCompositeOperation = 'source-over';

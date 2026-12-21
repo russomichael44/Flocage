@@ -134,9 +134,10 @@ export class GarmentGeometry {
   }
 
   sortedIndex(flip) {
-    const { index, piece } = this.g;
+    const { index, piece, meta } = this.g;
     const groups = [[], [], []];
     for (let t = 0; t < index.length; t += 3) {
+      if (flip && meta.pieces[piece[index[t]]].solid) continue; // the hidden inside of a handle
       const m = this.pieceMat[piece[index[t]]];
       if (flip) groups[m].push(index[t], index[t + 2], index[t + 1]);
       else groups[m].push(index[t], index[t + 1], index[t + 2]);
@@ -258,7 +259,7 @@ export class GarmentGeometry {
     for (let i = 0; i < N; i++) {
       // hems are folded double: thicker near free edges
       const kp = pk[pieceOf[i]];
-      const hem = hd[i] < 2.6 ? 1 + (0.9 / kp) * (1 - Math.pow(hd[i] / 2.6, 3)) : 1;
+      const hem = !g.meta.rigid && hd[i] < 2.6 ? 1 + (0.9 / kp) * (1 - Math.pow(hd[i] / 2.6, 3)) : 1;
       this.half[i] = t * hem * kp;
     }
     // pieces of different thickness sewn together (cap crown on the stiff brim) share one offset along the seam,

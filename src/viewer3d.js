@@ -51,10 +51,34 @@ export class Viewer3D {
     this.backdrop = new THREE.Mesh(new THREE.PlaneGeometry(520, 520), this.backdropMat);
     this.backdrop.position.set(0, 40, -70);
     scene.add(this.backdrop);
+    // around a table the camera also looks down: the backdrop then stays square to it, further back (scaled to look
+    // the same) so that the shadow lies on the table and its edges never show
+    this.backdrop.frustumCulled = false;
+    const fwd = new THREE.Vector3(), up = new THREE.Vector3();
+    this.backdrop.onBeforeRender = (_r, _s, cam) => {
+      if (!this.meta?.rigid) return;
+      const dist = cam.position.distanceTo(this.center), D = dist + 300, s = D / (dist + 70);
+      cam.getWorldDirection(fwd); up.set(0, 1, 0).applyQuaternion(cam.quaternion);
+      this.backdrop.position.copy(cam.position).addScaledVector(fwd, D).addScaledVector(up, 12 * s);
+      this.backdrop.quaternion.copy(cam.quaternion);
+      this.backdrop.scale.setScalar(s);
+      this.backdrop.updateMatrixWorld();
+    };
     this.shadowCatcher = new THREE.Mesh(new THREE.PlaneGeometry(520, 520), new THREE.ShadowMaterial({ opacity: 0.35 }));
     this.shadowCatcher.position.set(0, 40, -69.8);
     this.shadowCatcher.receiveShadow = true;
     scene.add(this.shadowCatcher);
+    // the table under rigid objects (mug, cup): only the cast shadow and the contact shadow are drawn, so the
+    // backdrop runs on without a horizon line
+    this.table = new THREE.Group();
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(590, 590).rotateX(-Math.PI / 2), new THREE.ShadowMaterial({ opacity: 0.35 }));
+    floor.receiveShadow = true;
+    this.contact = new THREE.Mesh(new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: contactTexture(), transparent: true, depthWrite: false, toneMapped: false }));
+    this.contact.position.y = 0.02;
+    this.table.add(floor, this.contact);
+    this.tableShadow = floor.material;
+    this.table.visible = false;
+    scene.add(this.table);
     this.group = new THREE.Group();
     scene.add(this.group);
     this.uniforms = { aoStrength: { value: 1 }, fabricRough: { value: 0.9 }, cavityStrength: { value: 0.5 }, uCavity: { value: null } };
@@ -88,13 +112,21 @@ export class Viewer3D {
               float cav = texture2D(uCavity, vNormalMapUv).r;
               diffuseColor.rgb *= mix(1.0, cav, cavityStrength * (1.0 - 0.75 * printMask));
             #endif`)
+          // the room reflected at grazing angles is darker than the backdrop: at full strength it outlines the glaze
+          .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
+            #ifdef USE_CLEARCOAT
+              material.clearcoatF90 = 0.35;
+            #endif`)
           .replace('mapN.xy *= normalScale;', 'mapN.xy *= normalScale * (1.0 - 0.55 * printMask);')
           .replace('#include <aomap_fragment>', `#include <aomap_fragment>
             float aoF = mix(1.0, vAo, aoStrength);
             reflectedLight.indirectDiffuse *= aoF;
             reflectedLight.indirectSpecular *= aoF;
             reflectedLight.directDiffuse *= mix(1.0, aoF, 0.55);
-            reflectedLight.directSpecular *= mix(1.0, aoF, 0.55);`);
+            reflectedLight.directSpecular *= mix(1.0, aoF, 0.55);
+            #ifdef USE_CLEARCOAT
+              clearcoatSpecularIndirect *= aoF;
+            #endif`);
       };
       mat.customProgramCacheKey = () => 'fabric-' + kind;
       return mat;
@@ -169,6 +201,7 @@ export class Viewer3D {
         const fc = new THREE.Color(fabric.color);
         m.sheenColor.copy(fc).lerp(new THREE.Color(1, 1, 1), 0.55).multiplyScalar(0.8);
         m.specularIntensity = M.specular ?? 0.35;
+        m.clearcoat = M.coat || 0; m.clearcoatRoughness = M.coatRough || 0;
         if (M.alpha) { m.alphaMap = tex.alpha; m.alphaTest = 0.5; m.side = THREE.FrontSide; } else { m.alphaMap = null; m.alphaTest = 0; }
         m.needsUpdate = true;
       }
@@ -207,14 +240,30 @@ export class Viewer3D {
     const b = meta.bounds;
     this.center = new THREE.Vector3(0, (b.min[1] + b.max[1]) / 2 + (meta.hanger ? 4 : 0), 0);
     this.size = Math.max(b.max[0] - b.min[0], b.max[1] - b.min[1] + (meta.hanger ? 14 : 0));
+    // a mug turns around its own axis: its handle needs room on both sides
+    if (meta.rigid) this.size = Math.max(b.max[1] - b.min[1], this.turnWidth(b) * 0.92);
     // a cap is deeper than it is wide (the visor comes forward): frame it on its depth too
     if (meta.kind === 'cap') this.size = Math.max(this.size, (b.max[2] - b.min[2]) * 0.95);
     this.key.target.position.copy(this.center);
     // framing: a cap is seen slightly from above and from further away (its brim comes toward the camera)
-    this.framing = meta.kind === 'cap' ? { k: 1.5, el: 0.36 } : meta.kind === 'tote' ? { k: 1.04, el: 0.05 } : { k: 1, el: 0.04 };
+    this.framing = meta.kind === 'cap' ? { k: 1.5, el: 0.36 } : meta.kind === 'tote' ? { k: 1.04, el: 0.05 }
+      : meta.rigid ? { k: 1.1, el: 0.24 } : { k: 1, el: 0.04 };
+    this.table.visible = !!meta.rigid;
+    if (meta.rigid) {
+      this.table.position.y = b.min[1];
+      this.contact.scale.setScalar(meta.foot * 1.5);
+    }
+    // thin hard walls shadow themselves along their edges without a larger offset
+    this.key.shadow.normalBias = meta.rigid ? 0.6 : 0.02;
+    this.backdrop.position.set(0, 40, -70);
+    this.backdrop.quaternion.identity();
+    this.backdrop.scale.setScalar(1);
     this.setView('front', false);
     this.requestRender();
   }
+
+  // width swept by an object turning on the table
+  turnWidth(b) { return 2 * Math.max(Math.abs(b.min[0]), Math.abs(b.max[0])); }
 
   setHanger(visible, colour) {
     if (!this.hanger) return;
@@ -240,7 +289,9 @@ export class Viewer3D {
     this.key.intensity = 2.0 * sc.lightIntensity;
     this.scene.environmentIntensity = 0.75 * sc.ambient;
     this.shadowCatcher.material.opacity = sc.shadow * 0.7;
-    this.shadowCatcher.visible = sc.shadow > 0.01;
+    this.shadowCatcher.visible = sc.shadow > 0.01 && !this.meta?.rigid;
+    this.tableShadow.opacity = sc.shadow * 0.48;
+    this.contact.material.opacity = sc.shadow * 1.1;
     if (sc.fov && this.camera.fov !== sc.fov) { this.camera.fov = sc.fov; this.camera.updateProjectionMatrix(); this.setView(this.view || 'front', false); }
     this.requestRender();
   }
@@ -316,7 +367,7 @@ export class Viewer3D {
     const fov = THREE.MathUtils.degToRad(cam.fov / 2);
     const b = this.meta.bounds;
     const gh = (b.max[1] - b.min[1]) + (this.hanger?.visible ? 12 : 0);
-    const gw = Math.max(b.max[0] - b.min[0], this.meta.kind === 'cap' ? (b.max[2] - b.min[2]) * 0.95 : 0);
+    const gw = Math.max(b.max[0] - b.min[0], this.meta.kind === 'cap' ? (b.max[2] - b.min[2]) * 0.95 : 0, this.meta.rigid ? this.turnWidth(b) * 0.96 : 0);
     const d = Math.max((gh * 0.58) / Math.tan(fov), (gw * 0.58) / (Math.tan(fov) * cam.aspect));
     const rot = this.group.rotation.y;
     this.group.rotation.y = 0;
@@ -354,6 +405,15 @@ export class Viewer3D {
     this.resize();
     return url;
   }
+}
+
+// soft dark spot where an object touches the table (1 = radius of the foot × 1.5)
+function contactTexture() {
+  const c = document.createElement('canvas'); c.width = c.height = 256;
+  const g = c.getContext('2d'), gr = g.createRadialGradient(128, 128, 0, 128, 128, 128);
+  for (const [p, a] of [[0, 0.6], [0.6, 0.6], [0.67, 0.5], [0.74, 0.24], [0.84, 0.08], [1, 0]]) gr.addColorStop(p, `rgba(0,0,0,${a})`);
+  g.fillStyle = gr; g.fillRect(0, 0, 256, 256);
+  return new THREE.CanvasTexture(c);
 }
 
 function makeHanger(curvePts) {

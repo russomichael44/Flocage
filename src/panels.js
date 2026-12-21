@@ -2,7 +2,8 @@
 import { store } from './state.js';
 import { t, tr } from './i18n.js';
 import { h, icon, I, slider, toggle, numField, section, seg } from './ui.js';
-import { MATERIALS, swatch } from './fabric.js';
+import { MATERIALS, CLOTHS, FINISHES, swatch } from './fabric.js';
+import { hasTrims } from './atlas.js';
 import { GOBOS, drawGobo } from './gobos.js';
 import { FONTS } from './fonts.js';
 import { renderLayer, measureText, invalidateLayer } from './layers.js';
@@ -240,7 +241,7 @@ export class Panels {
     const sideSeg = seg([['outside', t('outside')], ['inside', t('inside')]], l.side || 'outside', (v) => { edit(() => { l.side = v; }); app.setSide(v); });
     const act = (ic, label, fn) => { const b = h('button.chip', {}, icon(ic, 15), label); b.addEventListener('click', fn); return b; };
     const actions = h('div.chips', { style: { marginTop: '10px' } },
-      act(I.center, t('centerH'), () => edit(() => { l.x = 0; })),
+      act(I.center, t('centerH'), () => edit(() => app.editor.centre(l))),
       act(I.flip, t('flipH'), () => edit(() => { l.flip = !l.flip; }, { invalidate: true })),
       act(I.copy, t('duplicate'), () => app.duplicate([l.id])),
       act(I.up, t('bringFront'), () => edit(() => { const a = store.project.layers; a.splice(a.indexOf(l), 1); a.push(l); })),
@@ -258,7 +259,7 @@ export class Panels {
       slider(t('opacity'), l.opacity ?? 1, { onChange: (p) => { if (p === 'start') startEdit(); else endEdit(); }, onInput: (v) => liveEdit(() => { l.opacity = v; }), fmt: (v) => Math.round(v * 100) + '%' }),
       h('div.row', {}, h('label', {}, t('outside') + ' / ' + t('inside')), sideSeg),
       h('div.row', {}, pieceSel),
-      toggle(t('wrap'), !!l.wrap, (v) => edit(() => { l.wrap = v; })),
+      toggle(t(app.g.meta.rigid ? 'wrapAround' : 'wrap'), !!l.wrap, (v) => edit(() => { l.wrap = v; })),
       actions,
     ];
     if (l.type === 'image') parts.push(this.imageTools(l, edit, startEdit, liveEdit, endEdit));
@@ -388,11 +389,11 @@ export class Panels {
     } else {
       body.append(swatches(GARMENT_COLOURS, f.color, (c, final) => set(() => { f.color = c; }, final), { onStart: () => store.checkpoint() }));
     }
-    const hasRib = this.app.g?.meta.pieces.some((p) => p.material === 'rib');
-    const trims = hasRib ? h('div', {},
-      toggle(t('trims'), f.trims, (v) => { store.checkpoint(); set(() => { f.trims = v; }, true); this.renderFabric(); }),
+    const meta = this.app.g?.meta;
+    const trims = meta && hasTrims(meta) ? h('div', {},
+      toggle(t(meta.rigid ? 'innerColour' : 'trims'), f.trims, (v) => { store.checkpoint(); set(() => { f.trims = v; }, true); this.renderFabric(); }),
       f.trims ? swatches(GARMENT_COLOURS, f.trimColor, (c, final) => set(() => { f.trimColor = c; }, final), { onStart: () => store.checkpoint() }) : null) : null;
-    el.replaceChildren(section(t('fabric'),
+    el.replaceChildren(section(t(meta?.rigid ? 'objectColour' : 'fabric'),
       h('div.row', {}, h('label', {}, t('colour')), seg([['solid', t('solid')], ['gradient', t('gradient')]], f.mode, (v) => {
         store.checkpoint();
         if (v === 'gradient' && f.mode !== 'gradient') { f.stops = [{ pos: 0, color: f.color, sharp: 0.5 }, { pos: 1, color: f.stops?.[1]?.color && f.stops[1].color !== f.color ? f.stops[1].color : '#e9efe9', sharp: 0.5 }]; }
@@ -406,18 +407,22 @@ export class Panels {
     const el = this.secs.appearance;
     const a = store.project.appearance;
     const grid = h('div.mat-grid');
-    for (const k of ['cotton', 'blend', 'interlock', 'sport', 'pique', 'rib', 'waffle', 'fleece', 'mesh', 'nylon', 'canvas', 'twill']) {
+    const meta = this.app.g?.meta, rigid = !!meta?.rigid;
+    for (const k of (rigid && FINISHES[meta.kind]) || CLOTHS) {
       const b = h('button.mat' + (a.material === k ? '.on' : ''), {}, swatch(k, '#cfd3d6', 120), h('span', {}, t('mats.' + k)));
       b.addEventListener('click', () => store.set('appearance.material', k));
       grid.append(b);
     }
     el.replaceChildren(section(t('appearance'),
       h('div.row', {}, h('label', {}, t('material'))), grid,
-      this.ptoggle(t('foldShadows'), 'appearance.ao'),
-      this.ptoggle(t('fabricWrinkles'), 'appearance.wrinklesOn'),
-      this.pslider(t('wrinkles'), 'appearance.wrinkles', { fmt: (v) => Math.round(v * 200) + '%' }),
-      this.pslider(t('texture'), 'appearance.texture', { fmt: (v) => Math.round(v * 200) + '%' }),
-      this.pslider(t('knitSize'), 'appearance.knit', { min: 1, max: 6, step: 0.1, fmt: (v) => '×' + (+v).toFixed(1) }),
+      this.ptoggle(t(rigid ? 'softShadows' : 'foldShadows'), 'appearance.ao'),
+      // a mug has no folds and no knit
+      ...(rigid ? [] : [
+        this.ptoggle(t('fabricWrinkles'), 'appearance.wrinklesOn'),
+        this.pslider(t('wrinkles'), 'appearance.wrinkles', { fmt: (v) => Math.round(v * 200) + '%' }),
+        this.pslider(t('texture'), 'appearance.texture', { fmt: (v) => Math.round(v * 200) + '%' }),
+        this.pslider(t('knitSize'), 'appearance.knit', { min: 1, max: 6, step: 0.1, fmt: (v) => '×' + (+v).toFixed(1) }),
+      ]),
       this.pslider(t('brightness'), 'appearance.brightness', { min: 0.5, max: 1.5, fmt: (v) => Math.round(v * 100) + '%' }),
       this.pslider(t('contrast'), 'appearance.contrast', { min: 0.5, max: 1.5, fmt: (v) => Math.round(v * 100) + '%' }),
     ));

@@ -4,10 +4,11 @@ Logiciel de conception de vêtements imprimés, formule **Ultra** : patron de co
 
 Téléchargements : voir l'onglet **Releases** (installateur Windows `.exe`, version portable `.exe`, application Android `.apk`).
 
-![Les 9 produits](docs/catalogue-9-produits.png)
+![Les 11 produits](docs/catalogue-11-produits.png)
 
 ## Fonctions
-- **9 produits simulés** : t-shirt manches courtes, t-shirt manches longues, sweat à capuche (capuche, poche kangourou), polo manches longues, polo manches courtes, veste zippée (manches raglan, col montant, poches passepoilées), doudoune sans manches, tote bag, casquette 6 panneaux. Chaque article est cousu et drapé par un simulateur de tissu (`tools/sim`) à partir de vrais patrons : les coordonnées du patron servent d'UV, donc ce qui est placé sur le patron tombe exactement au bon endroit sur l'article.
+- **11 produits** : t-shirt manches courtes, t-shirt manches longues, sweat à capuche (capuche, poche kangourou), polo manches longues, polo manches courtes, veste zippée (manches raglan, col montant, poches passepoilées), doudoune sans manches, tote bag, casquette 6 panneaux, mug en céramique, gobelet en plastique opaque sans bord. Chaque article textile est cousu et drapé par un simulateur de tissu (`tools/sim`) à partir de vrais patrons : les coordonnées du patron servent d'UV, donc ce qui est placé sur le patron tombe exactement au bon endroit sur l'article.
+- **Mug et gobelet** (`tools/sim/drinkware.mjs`) : le gabarit d'impression est la surface déroulée à taille réelle (rectangle pour le mug, secteur de cône pour le gobelet), avec les repères devant / dos. Un logo déplacé sur le gobelet reste droit. Finition brillante ou mate, intérieur et anse du mug d'une autre couleur, visuel continu tout autour.
 - **Finitions en volume** : boutons du polo (col, patte de boutonnage), fermeture à glissière de la doudoune et de la veste (ruban, dents, curseur), bouton de calotte et boucle de la casquette, surpiqûres, matelassage, biais, boutonnières, œillets.
 - **Tissu réaliste** : mailles procédurales (jersey, côte, piqué, gaufré, filet…) et tissus chaîne et trame (nylon ripstop, toile canvas, sergé twill), relief normal + cavité, brillance « sheen », épaisseur et ourlets repliés, ombres des plis précalculées, coutures et surpiqûres, impressions plus lisses que le tissu. Chaque produit démarre dans sa matière (coton, molleton, piqué, maille sport, nylon, canvas, twill).
 - **Patron de couture** : règles mm / cm / pouces, aimantation, rotation, extérieur / intérieur, continuité sur les coutures (logo de casquette à cheval sur la couture avant).

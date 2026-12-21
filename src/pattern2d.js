@@ -1,7 +1,7 @@
 // Sewing pattern editor: real-size pieces with rulers, artwork placement (move / scale / rotate / snap).
 import { store } from './state.js';
 import { renderLayer } from './layers.js';
-import { shade, luminance, mix, layerInstances } from './atlas.js';
+import { shade, luminance, mix, layerInstances, isTrim, gradientAt } from './atlas.js';
 import { t, tr, getLang } from './i18n.js';
 
 const UNIT = { mm: 0.1, cm: 1, in: 2.54 };
@@ -48,7 +48,7 @@ export class PatternEditor {
       P.filter((p) => ['front', 'sideN', 'sideP', 'back'].includes(p.id)).sort((a, b) => ['front', 'sideN', 'sideP', 'back'].indexOf(a.id) - ['front', 'sideN', 'sideP', 'back'].indexOf(b.id)),
       P.filter((p) => !p.id.startsWith('sleeve') && p.material !== 'rib' && !['front', 'sideN', 'sideP', 'back'].includes(p.id)),
     ].filter((r) => r.length);
-    const gap = 8, labelGap = meta.layout ? 10 : 7;
+    const gap = meta.rigid ? 3 : 8, labelGap = meta.rigid ? 2.5 : meta.layout ? 10 : 7;
     const rowW = rows.map((r) => r.reduce((s, p) => s + p.w, 0) + gap * (r.length - 1));
     const W = Math.max(...rowW);
     let y = 0;
@@ -119,20 +119,22 @@ export class PatternEditor {
   fabricFill(ctx, pc) {
     const f = store.project.fabric;
     const inside = this.side === 'inside';
-    if (f.trims && pc.material === 'rib') return shade(f.trimColor, inside ? 0.86 : 1);
-    if (f.mode !== 'gradient') return shade(f.color, inside ? 0.86 : 1);
     const meta = this.meta;
+    const dim = inside && !meta.rigid ? 0.86 : 1;
+    if (f.trims && isTrim(meta, pc, inside)) return shade(f.trimColor, dim);
+    if (f.mode !== 'gradient') return shade(f.color, dim);
     const ymin = meta.bounds.min[1], ymax = meta.bounds.max[1];
     const [a, b, c] = pc.height;
     const tAt = (x, y) => (ymax - (a * x + b * y + c)) / (ymax - ymin);
     const cx = (pc.bbox[0] + pc.bbox[2]) / 2, cy = (pc.bbox[1] + pc.bbox[3]) / 2;
     const t0 = tAt(cx, cy), tx = tAt(cx + 1, cy) - t0, ty = tAt(cx, cy + 1) - t0;
     const g2 = tx * tx + ty * ty || 1e-9;
+    if (!tx && !ty) return shade(gradientAt(f.stops, t0), dim);
     const p0 = [cx - (t0 * tx) / g2, cy - (t0 * ty) / g2], p1 = [p0[0] + tx / g2, p0[1] + ty / g2];
     const s0 = this.toScreen(...this.toSheet(pc, ...p0)), s1 = this.toScreen(...this.toSheet(pc, ...p1));
     const d = this.dpr;
     const g = ctx.createLinearGradient(s0[0] * d, s0[1] * d, s1[0] * d, s1[1] * d);
-    for (const s of f.stops.slice().sort((p, q) => p.pos - q.pos)) g.addColorStop(Math.max(0, Math.min(1, s.pos)), shade(s.color, inside ? 0.86 : 1));
+    for (const s of f.stops.slice().sort((p, q) => p.pos - q.pos)) g.addColorStop(Math.max(0, Math.min(1, s.pos)), shade(s.color, dim));
     return g;
   }
 
@@ -214,7 +216,8 @@ export class PatternEditor {
       top.setLineDash([4 * d, 4 * d]); top.lineWidth = d;
       const cx = (pc.bbox[0] + pc.bbox[2]) / 2;
       const [ax, ay] = this.toScreen(...this.toSheet(pc, cx, pc.bbox[3])), [bx, by] = this.toScreen(...this.toSheet(pc, cx, pc.bbox[1]));
-      if (pc.material !== 'rib') { top.beginPath(); top.moveTo(ax * d, ay * d); top.lineTo(bx * d, by * d); top.stroke(); }
+      if (pc.guides) this.drawPieceGuides(top, pc);
+      else if (pc.material !== 'rib' && !this.meta.rigid) { top.beginPath(); top.moveTo(ax * d, ay * d); top.lineTo(bx * d, by * d); top.stroke(); }
       top.setLineDash([]);
       top.restore();
       top.save();
@@ -246,9 +249,39 @@ export class PatternEditor {
       top.fillStyle = css.getPropertyValue('--muted') || '#8d969d';
       top.font = `400 ${fs * 0.86 * d}px Inter, sans-serif`;
       const dims = `${fmt(pc.w, unit, 0)} × ${fmt(pc.h, unit, 0)} ${unit}`;
-      const dimsFull = `${dims} · ${tr({ fr: 'coupe 1', en: 'cut 1' })}`;
+      const dimsFull = this.meta.rigid ? dims : `${dims} · ${tr({ fr: 'coupe 1', en: 'cut 1' })}`;
       top.fillText(top.measureText(dimsFull).width > room ? dims : dimsFull, lx * d, (ly + fs * 2.1 + 8 + extra) * d);
     }
+  }
+
+  // faces of a mug or a cup on its unrolled surface (dashed line and name)
+  drawPieceGuides(ctx, pc) {
+    const d = this.dpr;
+    const at = (x, y) => this.toScreen(...this.toSheet(pc, x, y)).map((v) => v * d);
+    const line = (pts) => { ctx.beginPath(); pts.forEach((p, k) => { const [X, Y] = at(...p); k ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y); }); ctx.stroke(); };
+    const fs = Math.max(10, Math.min(13, this.scale * 0.6)) * d;
+    for (const g of pc.guides) {
+      line([[g.x, pc.bbox[3]], [g.x, pc.bbox[1]]]);
+      ctx.save();
+      ctx.fillStyle = String(ctx.strokeStyle).startsWith('rgba(0') ? 'rgba(0,0,0,0.55)' : 'rgba(255,255,255,0.7)'; ctx.textAlign = 'left'; ctx.font = `500 ${fs}px Inter, sans-serif`;
+      const [X, Y] = at(g.x, pc.bbox[1]);
+      ctx.fillText(tr(g.label), X + 5 * d, Y - (pc.apex ? 1.3 * this.scale * d : 0) - 6 * d);
+      ctx.restore();
+    }
+  }
+
+  // on an unrolled cone, "straight" turns with the position: angle (degrees) of a piece's vertical at a layer
+  leanAt(l, x = l.x, y = l.y) {
+    const pc = this.pieceById(l.piece);
+    if (!pc?.apex) return 0;
+    return (Math.atan2((pc.bbox[0] + pc.bbox[2]) / 2 + x - pc.apex[0], pc.bbox[3] - y - pc.apex[1]) * 180) / Math.PI;
+  }
+  // centres a layer on the nearest face (mug: front or back) or on its piece
+  centre(l) {
+    const pc = this.pieceById(l.piece), lean = this.leanAt(l);
+    const mid = pc ? (pc.bbox[0] + pc.bbox[2]) / 2 : 0;
+    l.x = (pc?.guides || []).reduce((b, g) => (Math.abs(g.x - mid - l.x) < Math.abs(b - l.x) ? g.x - mid : b), pc?.guides ? Infinity : 0);
+    l.rot -= lean - this.leanAt(l);
   }
 
   pieceLabel(pc) {
@@ -478,7 +511,7 @@ export class PatternEditor {
         } else if (!store.selection.includes(hit.id)) store.select([hit.id]);
         if (!hit.locked) {
           store.checkpoint();
-          this.drag = { mode: 'move', start: [wx, wy], items: store.selected.map((l) => ({ l, x: l.x, y: l.y })) };
+          this.drag = { mode: 'move', start: [wx, wy], items: store.selected.map((l) => ({ l, x: l.x, y: l.y, rot: l.rot })) };
         }
       } else {
         store.select([]);
@@ -509,7 +542,8 @@ export class PatternEditor {
           const lead = D.items[0];
           const pc = this.pieceById(lead.l.piece);
           const cx = pc.ox + pc.w / 2 + lead.x + dx, cy = pc.oy + lead.y + dy;
-          const targetsX = [pc.ox + pc.w / 2], targetsY = [];
+          const targetsX = pc.guides ? pc.guides.map((g) => pc.ox + g.x - pc.bbox[0]) : [pc.ox + pc.w / 2], targetsY = [];
+          if (this.meta.rigid) targetsY.push(pc.oy + pc.h / 2);
           for (const o of store.project.layers) {
             if (D.items.some((it) => it.l === o) || (o.side || 'outside') !== this.side) continue;
             const oc = this.layerCenter(o); if (!oc) continue;
@@ -522,7 +556,11 @@ export class PatternEditor {
           for (const ty of targetsY) for (const off of [0, -h2, h2]) { const dd = Math.abs(ty - (cy + off)); if (dd < bd) { bd = dd; by = ty - off; } }
           if (by !== null) { dy += by - cy; this.guides.push({ y: by + 0 }); }
         }
-        for (const it of D.items) { it.l.x = it.x + dx; it.l.y = it.y + dy; }
+        for (const it of D.items) {
+          it.l.x = it.x + dx; it.l.y = it.y + dy;
+          const turn = this.leanAt(it.l) - this.leanAt(it.l, it.x, it.y);
+          if (turn) it.l.rot = it.rot + turn;
+        }
         store.emit({ layers: true, live: true });
       } else if (D.mode === 'scale') {
         const l = D.l;
@@ -582,7 +620,7 @@ export class PatternEditor {
   startPinch() {
     const [a, b] = [...this.pointers.values()];
     this.pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]), zoom: this.zoom, mid: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], pan: { ...this.pan } };
-    if (this.drag && this.drag.mode === 'move') { for (const it of this.drag.items) { it.l.x = it.x; it.l.y = it.y; } }
+    if (this.drag && this.drag.mode === 'move') { for (const it of this.drag.items) { it.l.x = it.x; it.l.y = it.y; it.l.rot = it.rot; } }
     this.drag = null;
   }
   updatePinch() {
@@ -610,7 +648,7 @@ export class PatternEditor {
         const yPat = pc.bbox[3] - mp.y;
         let x = mp.x || 0;
         if (mp.seamX) x = edgeXAt(pc.outline, yPat, -1) - (pc.bbox[0] + pc.bbox[2]) / 2;
-        return { piece: pc.id, x, y: mp.y, wrap: !!mp.wrap, fixedY: true, w: mp.w };
+        return { piece: pc.id, x, y: mp.y, wrap: !!mp.wrap, fixedY: true, w: mp.w, h: mp.h };
       }
     }
     const pc = this.pieceById(this.side === 'inside' ? 'back' : 'front') || this.pieces[0];

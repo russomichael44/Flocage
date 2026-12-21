@@ -124,5 +124,33 @@
   "family": "cap",
   "kind": "cap",
   "material": "twill"
+ },
+ {
+  "id": "mug",
+  "name": {
+   "fr": "Mug en céramique",
+   "en": "Ceramic mug"
+  },
+  "cut": {
+   "fr": "Classique avec anse, 33 cl",
+   "en": "Classic with handle, 11 oz"
+  },
+  "family": "drinkware",
+  "kind": "mug",
+  "material": "ceramic"
+ },
+ {
+  "id": "cup",
+  "name": {
+   "fr": "Gobelet en plastique",
+   "en": "Plastic cup"
+  },
+  "cut": {
+   "fr": "Réutilisable, opaque, sans bord",
+   "en": "Reusable, opaque, no lip"
+  },
+  "family": "drinkware",
+  "kind": "cup",
+  "material": "plastic"
  }
 ]
