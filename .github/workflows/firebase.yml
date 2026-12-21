@@ -1,0 +1,65 @@
+name: Site web (Firebase Hosting)
+
+# Builds the web app and puts it online at https://<project>.web.app (free Firebase Spark plan), with the
+# Firestore security rules of the user codes. Needs the FIREBASE_SERVICE_ACCOUNT repository secret
+# (see docs/FIREBASE.md); until it exists, this workflow does nothing. The project id is "flocagestudio" unless
+# the FIREBASE_PROJECT_ID repository variable says otherwise.
+
+on:
+  push:
+    branches: ['claude/affectionate-keller-8pvia0', 'main']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: firebase-hosting
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Firebase secret
+    runs-on: ubuntu-latest
+    outputs:
+      ready: ${{ steps.s.outputs.ready }}
+    steps:
+      - id: s
+        env:
+          SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          if [ -n "$SA" ]; then echo "ready=true" >> "$GITHUB_OUTPUT"
+          else echo "::notice::Add the FIREBASE_SERVICE_ACCOUNT repository secret to put the website online (docs/FIREBASE.md)."; fi
+
+  deploy:
+    name: Deploy to Firebase
+    needs: check
+    if: needs.check.outputs.ready == 'true'
+    runs-on: ubuntu-latest
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      VITE_FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID || 'flocagestudio' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: node scripts/firebase-config.mjs
+      - run: npm run build
+      - name: Service account
+        env:
+          SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          printf '%s' "$SA" > "$RUNNER_TEMP/firebase-sa.json"
+          echo "GOOGLE_APPLICATION_CREDENTIALS=$RUNNER_TEMP/firebase-sa.json" >> "$GITHUB_ENV"
+      - name: Deploy the website
+        run: npx --yes firebase-tools@latest deploy --only hosting --project "$VITE_FIREBASE_PROJECT_ID" --non-interactive
+      - name: Deploy the security rules of the user codes
+        run: npx --yes firebase-tools@latest deploy --only firestore:rules --project "$VITE_FIREBASE_PROJECT_ID" --non-interactive
+      - name: Address
+        run: echo "::notice::Flocage Studio is online at https://$VITE_FIREBASE_PROJECT_ID.web.app"
+      - name: Remove the key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/firebase-sa.json"

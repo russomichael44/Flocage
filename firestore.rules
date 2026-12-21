@@ -1,0 +1,18 @@
+rules_version = '2';
+
+// Flocage Studio: user codes (collection "codes", one document per code, id = the code without dashes).
+// - Anyone may read ONE code whose exact value they know: that is how the app checks a code. Codes cannot be
+//   listed, so they cannot be guessed (12 characters out of 32 signs).
+// - Only the admin account (Firebase Authentication, e-mail below) may list, create, change or delete codes.
+//   The admin password is set in the Firebase console, never in this repository.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAdmin() {
+      return request.auth != null && request.auth.token.email == 'admin@flocagestudio.web.app';
+    }
+    match /codes/{code} {
+      allow get: if true;
+      allow list, create, update, delete: if isAdmin();
+    }
+  }
+}

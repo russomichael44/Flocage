@@ -16,6 +16,9 @@ Téléchargements : voir l'onglet **Releases** (installateur Windows `.exe`, ver
 - **Scène** : couleur de fond, 15 lumières projetées (fenêtre, stores, feuillage…), lumière principale, cintre.
 - **Exports** (menu Exporter, 3 choix) : **vidéo 360°** MP4 du vêtement qui tourne ; **PDF photos** où l'on choisit les faces (devant, dos, côtés, 3/4), de 1 à 6 photos par page ; **maquette Illustrator** (SVG à l'échelle 1:1 : patron en repères, chaque flocage en vectoriel dans un groupe nommé, cotes, vues 3D). Le logo PANO sign'service signe l'appli, le PDF et la vidéo. Les projets `.flocage` s'exportent depuis « Mes projets ».
 
+## Site web et codes d'utilisateur
+Le site **https://flocagestudio.web.app** (Firebase Hosting, gratuit) et les applications Windows et Android s'ouvrent avec un **code d'utilisateur**. L'**administration** (lien sur l'écran du code, ou bouton clé dans l'application, mot de passe administrateur) crée les codes : 7 jours, 15 jours, 1 mois, 3 mois, 6 mois, 12 mois ou illimité, les copie pour le client et les supprime. Installation de Firebase pas à pas : [docs/FIREBASE.md](docs/FIREBASE.md).
+
 ## Développement
 ```bash
 npm install

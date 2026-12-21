@@ -8,3 +8,5 @@ android/app/src/main/assets/public/
 *.log
 .DS_Store
 tools/sim/out/
+.firebase/
+public/firebase-config.json

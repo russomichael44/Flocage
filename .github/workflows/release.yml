@@ -10,6 +10,10 @@ on:
 permissions:
   contents: write
 
+# Firebase project of the user codes (website https://<project>.web.app, see docs/FIREBASE.md)
+env:
+  VITE_FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID || 'flocagestudio' }}
+
 jobs:
   android:
     name: Android APK
@@ -32,6 +36,7 @@ jobs:
         run: |
           V="${TAG#v}"
           if [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then npm version --no-git-tag-version --allow-same-version "$V"; fi
+      - run: node scripts/firebase-config.mjs
       - run: npm run build
       - run: npx cap sync android
       - uses: actions/setup-java@v4
@@ -89,6 +94,7 @@ jobs:
         run: |
           V="${TAG#v}"
           if [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then npm version --no-git-tag-version --allow-same-version "$V"; fi
+      - run: node scripts/firebase-config.mjs
       - run: npm run dist:win
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
