@@ -238,7 +238,8 @@ export class Panels {
     };
     const pieces = app.g.meta.pieces;
     const pieceSel = h('select.select', {}, pieces.map((p) => h('option', { value: p.id, selected: p.id === l.piece }, app.editor.pieceLabel(p))));
-    pieceSel.addEventListener('change', () => edit(() => {
+    const move = (fn) => { edit(fn); this.selFields(); }; // the position fields follow
+    pieceSel.addEventListener('change', () => move(() => {
       l.piece = pieceSel.value;
       const area = app.g.meta.places?.[l.piece];
       if (area) { l.x = area.x; l.y = area.y; return; } // print area of that face
@@ -247,7 +248,7 @@ export class Panels {
     const sideSeg = seg([['outside', t('outside')], ['inside', t('inside')]], l.side || 'outside', (v) => { edit(() => { l.side = v; }); app.setSide(v); });
     const act = (ic, label, fn) => { const b = h('button.chip', {}, icon(ic, 15), label); b.addEventListener('click', fn); return b; };
     const actions = h('div.chips', { style: { marginTop: '10px' } },
-      act(I.center, t('centerH'), () => edit(() => app.editor.centre(l))),
+      act(I.center, t('centerH'), () => move(() => app.editor.centre(l))),
       act(I.flip, t('flipH'), () => edit(() => { l.flip = !l.flip; }, { invalidate: true })),
       act(I.copy, t('duplicate'), () => app.duplicate([l.id])),
       act(I.up, t('bringFront'), () => edit(() => { const a = store.project.layers; a.splice(a.indexOf(l), 1); a.push(l); })),

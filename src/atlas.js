@@ -347,9 +347,11 @@ export class AtlasPainter {
       w.lineWidth = 2.2 * L.scale; w.lineJoin = 'round';
       w.stroke(); // dilation into the padding: no seams at atlas borders
       if (pc.metal && brushed) {
-        const r = L.rects[pi], k = L.scale, [tx, ty] = pc.sheet, [sw, sh] = SHEET;
+        // place of the piece on the sheet; way −1: a face seen from behind, its lines run backwards
+        const r = L.rects[pi], k = L.scale, [tx, ty, way = 1] = pc.sheet, [sw, sh] = SHEET;
         w.save(); piecePath(w, L, pi, pc.outline); w.clip();
-        w.drawImage(brushedSheet(), r.x + (-sw / 2 - tx - pc.bbox[0]) * k, r.y + (pc.bbox[3] + ty - sh) * k, sw * k, sh * k);
+        w.translate(r.x + (-tx * way - pc.bbox[0]) * k, r.y + (pc.bbox[3] + ty - sh) * k); w.scale(way, 1);
+        w.drawImage(brushedSheet(), (-sw / 2) * k, 0, sw * k, sh * k);
         w.restore();
       }
       drawConstruction(w, L, g, pi, fabric.trims && pc.material === 'rib' ? fabric.trimColor : fabric.color, inside);

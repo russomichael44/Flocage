@@ -26,8 +26,8 @@ export function adaptLayers(layers, meta, prev, place) {
   const has = (id) => meta.pieces.some((p) => p.id === id);
   const groups = new Map();
   // artwork made on a mug or a cup: which face it is on
-  const onBack = (f) => {
-    const m = prev?.mainPlace, b = prev?.backPlace;
+  const onBack = (f, on = prev) => {
+    const m = on?.mainPlace, b = on?.backPlace;
     return !!(b && f.piece === b.piece && (m.piece !== b.piece || Math.abs(f.x - b.x) < Math.abs(f.x - m.x)));
   };
   // on a cup a straight logo is turned with its place on the unrolled cone (degrees)
@@ -42,9 +42,16 @@ export function adaptLayers(layers, meta, prev, place) {
     if (!groups.has(k)) groups.set(k, []);
     groups.get(k).push({ l, from, back });
   };
+  const taken = new Set();
   for (const l of layers) {
-    if (l.spare) { l.visible = true; delete l.spare; } // was hidden for want of room
-    if (has(l.piece)) continue;
+    const spare = !!l.spare;
+    if (spare) { l.visible = true; delete l.spare; } // was hidden for want of room
+    if (has(l.piece)) {
+      // project opened again: hidden artwork looks for a free face, it does not come back on top of the other one
+      if (spare && meta.rigid) add(l, l.home || { ...l });
+      else if (l.visible !== false) taken.add(l.side === 'inside' ? 'inside' : onBack(l, meta) ? 'back' : 'main');
+      continue;
+    }
     if (meta.rigid) {
       if (!prev?.rigid && !l.home) l.home = { piece: l.piece, x: l.x, y: l.y, w: l.w, h: l.h, rot: l.rot, wrap: !!l.wrap, side: l.side || 'outside' };
       add(l, l.home || { ...l });
@@ -55,7 +62,6 @@ export function adaptLayers(layers, meta, prev, place) {
   }
   // an object has few print faces: the front (or the first artwork) takes the main one, the back the other one;
   // anything left over is hidden, not stacked on top, and comes back with the garment
-  const taken = new Set();
   const order = [...groups.values()].sort((p, q) => rank(p[0]) - rank(q[0]));
   for (const items of order) {
     if (meta.rigid) {

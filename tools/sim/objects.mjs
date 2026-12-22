@@ -12,7 +12,7 @@ export const OBJECTS = [
   { id: 'tape', kind: 'tape', name: { fr: 'Mètre ruban', en: 'Tape measure' }, cut: { fr: 'Coque antichoc, une face imprimée', en: 'Shockproof shell, one printed face' }, material: 'plastic', build: buildTape },
   { id: 'keytape', kind: 'keytape', name: { fr: 'Mètre porte-clés', en: 'Key-ring tape measure' }, cut: { fr: 'Carré 5 cm, deux faces imprimées', en: '5 cm square, two printed faces' }, material: 'plastic', build: buildKeyTape },
   { id: 'glasses', kind: 'glasses', name: { fr: 'Lunettes de soleil', en: 'Sunglasses' }, cut: { fr: 'Verres miroir, deux branches imprimées', en: 'Mirror lenses, two printed temples' }, material: 'plasticGloss', build: buildGlasses },
-  { id: 'usb', kind: 'usb', name: { fr: 'Clé USB pivotante', en: 'Swivel USB stick' }, cut: { fr: 'Capot aluminium, une face imprimée', en: 'Aluminium cover, one printed face' }, material: 'aluBrushed', build: buildUsb },
+  { id: 'usb', kind: 'usb', name: { fr: 'Clé USB pivotante', en: 'Swivel USB stick' }, cut: { fr: 'Capot aluminium, deux faces imprimées', en: 'Aluminium cover, two printed faces' }, material: 'aluBrushed', build: buildUsb },
 ].map((d) => ({ family: 'object', ...d }));
 
 const FRONT = { fr: 'Devant', en: 'Front' }, BACK = { fr: 'Dos', en: 'Back' };
@@ -134,7 +134,7 @@ function buildGlasses() {
 }
 
 // ---------------------------------------------------------------------------------------------------- USB stick
-// 5.9 × 1.9 × 1.1 cm: coloured body turning inside a bent aluminium cover, whose front is printed
+// 5.9 × 1.9 × 1.1 cm: coloured body turning inside a bent aluminium cover, printed on its front and on its back
 function buildUsb() {
   const S = new Solid();
   const yc = 0.95;
@@ -155,17 +155,21 @@ function buildUsb() {
   const up = q + xb - pivot, b = 0.016;
   const holes = [circle(-up, 0, 0.62, 72), circle(up, 0, 0.62, 72), rrect(-0.27, -0.3, 0.27, 0.3, 0.16, 0.08)];
   S.prism('alu', strip, { z0: -t, z1: t, b0: b, holes, map: bendU, h: 0.11, front: false, seg: 3 });
-  // outside of the sheet: the front plate is the print face, the rest carries on in the same metal
+  // outside of the sheet: the two plates are the print faces, the bend between them carries on in the same metal.
+  // x of a plate = its place in the drawing; the back one is seen from behind (`sheet`: mirrored brushed lines)
   const flat = grow(strip, -b).pts, open = holes.map((h) => grow(h, b).pts);
-  S.face({ id: 'usbFace', label: { fr: 'Face alu', en: 'Aluminium face' }, color: '#cdd0d3', metal: true, sheet: [0.12, yc] }, clipX(flat, -q, -1).map(([x, y]) => [x + q + xb, y]), { z: t, holes: [open[0].map(([x, y]) => [x + q + xb, y])], h: 0.12, map: (x, v, w) => bendU(x - q - xb, v, w) });
-  S.sheet('alu', clipX(flat, -q, 1), open.slice(1), t, bendU, 0.11);
+  const alu = { color: '#cdd0d3', metal: true };
+  const front = (L) => L.map(([u, v]) => [xb + q + u, v]), back = (L) => L.map(([u, v]) => [xb + q - u, v]).reverse();
+  S.face({ id: 'usbFace', label: FRONT, ...alu, sheet: [0.12, yc] }, front(clipX(flat, -q, -1)), { z: t, holes: [front(open[0])], h: 0.12, map: (x, v, w) => bendU(x - q - xb, v, w) });
+  S.face({ id: 'usbBack', label: BACK, ...alu, sheet: [0.12, yc, -1] }, back(clipX(flat, q, 1)), { z: t, holes: [back(open[1])], h: 0.12, map: (x, v, w) => bendU(xb + q - x, v, w), flipX: true });
+  S.sheet('alu', clipX(clipX(flat, -q, 1), q, -1), open.slice(2), t, bendU, 0.11);
   // turning button, flush with the cover
   for (const s of [1, -1]) S.prism('body', circle(pivot * s, yc, 0.56, 72), { z0: 0.36, z1: 0.53, b0: 0.01, b1: 0.05, back: false, map: (x, y, z) => [x * s, y, z * s] });
   return {
     S, zoom: 11.2, shift: [0.12, 0, 0],
-    layout: [['usbFace']], gap: [0.8, 0.8],
-    places: { usbFace: { at: 0.76, y: 0.934, w: 2.45, h: 1.2 } },
-    views: { mock: ['front', 'threequarter'], buttons: ['front', 'side', 'back'] },
+    layout: [['usbFace'], ['usbBack']], gap: [0.8, 1.6],
+    places: { usbFace: { at: 0.76, y: 0.934, w: 2.45, h: 1.2 }, usbBack: { at: -0.76, y: 0.934, w: 2.45, h: 1.2 } },
+    views: { mock: ['front', 'back'], buttons: ['front', 'side', 'back'] },
   };
 }
 
