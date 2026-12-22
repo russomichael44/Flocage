@@ -11,7 +11,7 @@ const TAU = Math.PI * 2;
 
 export const DRINKWARE = [
   { id: 'mug', kind: 'mug', name: { fr: 'Mug en céramique', en: 'Ceramic mug' }, cut: { fr: 'Classique avec anse, 33 cl', en: 'Classic with handle, 11 oz' }, family: 'drinkware', material: 'ceramic', build: buildMug },
-  { id: 'cup', kind: 'cup', name: { fr: 'Gobelet en plastique', en: 'Plastic cup' }, cut: { fr: 'Réutilisable, opaque, sans bord', en: 'Reusable, opaque, no lip' }, family: 'drinkware', material: 'plastic', build: buildCup },
+  { id: 'cup', kind: 'cup', name: { fr: 'Gobelet en plastique', en: 'Plastic cup' }, cut: { fr: 'Réutilisable, opaque ou givré, sans bord', en: 'Reusable, opaque or frosted, no lip' }, family: 'drinkware', material: 'plastic', build: buildCup },
 ];
 
 // ------------------------------------------------------------------------------------------------- profile tools
@@ -182,7 +182,7 @@ function buildMug() {
 }
 
 // --------------------------------------------------------------------------------------------------- plastic cup
-// reusable tapered cup, opaque and without a lip: Ø 7.6 → 5.6 cm, 11.4 cm high, the wall runs smooth up to its
+// reusable tapered cup without a lip: Ø 7.6 → 5.6 cm, 11.4 cm high, the wall runs smooth up to its
 // rounded edge; 1.4 mm wall, base set inside
 function buildCup() {
   const M = new Mesh();

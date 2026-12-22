@@ -23,6 +23,9 @@ export const MATERIALS = {
   ceramicMatte: { tile: 1, normal: 0, rough: 0.62, sheen: 0, sheenRough: 1, cavity: 0, specular: 0.7, print: 0.5, rigid: true },
   plastic:      { tile: 1, normal: 0, rough: 0.36, sheen: 0, sheenRough: 1, cavity: 0, specular: 0.85, print: 0.28, rigid: true },
   plasticGloss: { tile: 1, normal: 0, rough: 0.16, sheen: 0, sheenRough: 1, cavity: 0, specular: 1, print: 0.14, rigid: true },
+  // see-through plastic with a matte skin: what is behind shows, blurred. `frost` = share of light that goes through
+  // the wall, `veil` = how much the far wall covers; the print itself stays opaque
+  frosted:      { tile: 1, normal: 0, rough: 0.46, sheen: 0, sheenRough: 1, cavity: 0, specular: 0.8, print: 0.3, frost: 0.8, veil: 0.28, rigid: true },
   // aluminium under the print; the coloured parts of the object stay in satin plastic
   aluBrushed:   { tile: 1, normal: 0, rough: 0.36, sheen: 0, sheenRough: 1, cavity: 0, specular: 1, print: 0.3, metal: true, brushed: true, rigid: true },
   aluMatte:     { tile: 1, normal: 0, rough: 0.52, sheen: 0, sheenRough: 1, cavity: 0, specular: 1, print: 0.4, metal: true, brushed: false, rigid: true },
@@ -33,7 +36,7 @@ export const MATERIALS = {
 };
 export const CLOTHS = Object.keys(MATERIALS).filter((k) => !MATERIALS[k].rigid);
 // finishes offered for each rigid object (kind)
-export const FINISHES = { mug: ['ceramic', 'ceramicMatte'], cup: ['plastic', 'plasticGloss'], tape: ['plastic', 'plasticGloss'], keytape: ['plastic', 'plasticGloss'], glasses: ['plasticGloss', 'plastic'], usb: ['aluBrushed', 'aluMatte'], bottle: ['metallic', 'lacquer', 'powder'] };
+export const FINISHES = { mug: ['ceramic', 'ceramicMatte'], cup: ['plastic', 'plasticGloss', 'frosted'], tape: ['plastic', 'plasticGloss'], keytape: ['plastic', 'plasticGloss'], glasses: ['plasticGloss', 'plastic'], usb: ['aluBrushed', 'aluMatte'], bottle: ['metallic', 'lacquer', 'powder'] };
 
 // woven structure: n warp yarns (vertical) × n weft yarns (horizontal) per tile; top(i, j) = warp over weft;
 // thick(i) / thickW(j) = relative yarn thickness (ripstop grid)
@@ -308,6 +311,11 @@ function glossSwatch(M, colour, size) {
   const c = document.createElement('canvas'); c.width = c.height = size;
   const ctx = c.getContext('2d');
   ctx.fillStyle = colour; ctx.fillRect(0, 0, size, size);
+  if (M.frost) { // something dark behind it, blurred
+    ctx.filter = `blur(${size * 0.055}px)`; ctx.fillStyle = 'rgba(40,52,62,0.62)';
+    ctx.beginPath(); ctx.arc(size * 0.62, size * 0.34, size * 0.17, 0, Math.PI * 2); ctx.fill();
+    ctx.filter = 'none';
+  }
   const body = ctx.createLinearGradient(0, 0, size, 0);
   body.addColorStop(0, 'rgba(0,0,0,0.22)'); body.addColorStop(0.35, 'rgba(0,0,0,0)'); body.addColorStop(0.7, 'rgba(0,0,0,0.05)'); body.addColorStop(1, 'rgba(0,0,0,0.3)');
   ctx.fillStyle = body; ctx.fillRect(0, 0, size, size);

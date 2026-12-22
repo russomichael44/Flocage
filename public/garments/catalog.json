@@ -157,8 +157,8 @@
    "en": "Plastic cup"
   },
   "cut": {
-   "fr": "Réutilisable, opaque, sans bord",
-   "en": "Reusable, opaque, no lip"
+   "fr": "Réutilisable, opaque ou givré, sans bord",
+   "en": "Reusable, opaque or frosted, no lip"
   },
   "family": "drinkware",
   "kind": "cup",

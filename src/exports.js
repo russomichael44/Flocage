@@ -721,6 +721,7 @@ async function recordTurntable(viewer, W, H, dur, onProgress, isCancelled) {
   renderer.setSize(W, H, false);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = viewer.renderer.toneMapping;
+  renderer.transmissionResolutionScale = viewer.renderer.transmissionResolutionScale;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = viewer.renderer.shadowMap.type;
   const cam = viewer.camera.clone();

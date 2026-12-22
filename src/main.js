@@ -19,6 +19,7 @@ import { loadOutlines } from './outlines.js';
 import { adaptLayers } from './placement.js';
 import { pickText, pickShape } from './picker.js';
 import { FONTS } from './fonts.js';
+import { MATERIALS } from './fabric.js';
 
 const base = import.meta.env?.BASE_URL ?? './';
 const mobile = matchMedia('(max-width: 900px)').matches || /Android|iPhone|iPad/i.test(navigator.userAgent);
@@ -153,7 +154,9 @@ function paintLive() {
     const px = app.painter.paintRegion(app.g, app.layout, store.project, side, rect);
     if (!px) continue;
     const canvas = side === 'inside' ? app.painter.inside : app.painter.outside;
-    if (!app.viewer.updateAtlasRegion(side, canvas, px)) app.viewer.setAtlas(app.painter.outside, app.painter.inside, app.painter.rough, { sides: [side], rough: false });
+    // see-through plastic: the opaque area under the artwork moves with it
+    const rough = side === 'outside' && MATERIALS[store.project.appearance.material]?.frost ? app.painter.paintRough(app.g, app.layout, store.project, rect) : null;
+    if (!app.viewer.updateAtlasRegion(side, canvas, px) || (rough && !app.viewer.updateAtlasRegion('rough', app.painter.rough, rough))) app.viewer.setAtlas(app.painter.outside, app.painter.inside, app.painter.rough, { sides: [side], rough: !!rough });
   }
   for (const l of sel) drawnAt.set(l.id, layerAtlasRect(app.g, app.layout, l));
   return true;

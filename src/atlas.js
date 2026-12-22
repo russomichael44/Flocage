@@ -402,27 +402,34 @@ export class AtlasPainter {
       dst.filter = 'none';
       dst.setTransform(1, 0, 0, 1, 0, 0);
     }
-    // roughness atlas: fabric roughness, prints smoother (plastisol / DTF film); left as is during a drag
-    if (!rough) return;
-    const R = this.rough.getContext('2d');
-    const m = MATERIALS[appearance.material] || MATERIALS.cotton;
-    const fr = Math.round(m.rough * 255);
+    if (rough) this.paintRough(g, L, project); // left as is during a drag
+  }
+
+  // roughness atlas: fabric roughness, prints smoother (plastisol / DTF film). Green = roughness, blue = metal, red =
+  // see-through plastic; metal and see-through plastic stop where there is a print. rect: only that area (see paintRegion)
+  paintRough(g, L, project, rect = null) {
+    const m = MATERIALS[project.appearance.material] || MATERIALS.cotton;
+    const W = this.rough.width, k = W / this.size, R = this.rough.getContext('2d'), tmp = this.tmp.getContext('2d');
+    const x = rect ? Math.max(0, Math.floor(rect[0] * k)) : 0, y = rect ? Math.max(0, Math.floor(rect[1] * k)) : 0;
+    const w = (rect ? Math.min(W, Math.ceil(rect[2] * k)) : W) - x, h = (rect ? Math.min(W, Math.ceil(rect[3] * k)) : W) - y;
+    if (w <= 0 || h <= 0) return null;
+    const colour = (v, on) => `rgb(${m.frost ? on : v},${v},${m.metal ? on : v})`;
     R.setTransform(1, 0, 0, 1, 0, 0);
-    R.fillStyle = `rgb(${fr},${fr},${m.metal ? 255 : fr})`; // green = roughness, blue = metal (not under a print)
-    R.fillRect(0, 0, this.rough.width, this.rough.height);
-    const tmp = this.tmp.getContext('2d');
+    R.fillStyle = colour(Math.round(m.rough * 255), 255);
+    R.fillRect(x, y, w, h);
+    tmp.save();
     tmp.setTransform(1, 0, 0, 1, 0, 0);
+    tmp.beginPath(); tmp.rect(x, y, w, h); tmp.clip();
     tmp.globalCompositeOperation = 'source-over';
-    tmp.clearRect(0, 0, this.tmp.width, this.tmp.height);
-    const k = this.tmp.width / this.size;
+    tmp.clearRect(x, y, w, h);
     tmp.setTransform(k, 0, 0, k, 0, 0);
-    for (const l of layers) if ((l.side || 'outside') === 'outside') drawLayerOnPiece(tmp, L, g, l, L.scale / 2);
+    for (const l of project.layers) if (l.visible !== false && (l.side || 'outside') === 'outside') drawLayerOnPiece(tmp, L, g, l, L.scale * k);
     tmp.setTransform(1, 0, 0, 1, 0, 0);
     tmp.globalCompositeOperation = 'source-in';
-    const pr = Math.round((m.print ?? 0.58) * 255);
-    tmp.fillStyle = `rgb(${pr},${pr},${m.metal ? 0 : pr})`;
-    tmp.fillRect(0, 0, this.tmp.width, this.tmp.height);
-    tmp.globalCompositeOperation = 'source-over';
-    R.drawImage(this.tmp, 0, 0);
+    tmp.fillStyle = colour(Math.round((m.print ?? 0.58) * 255), 0);
+    tmp.fillRect(x, y, w, h);
+    tmp.restore();
+    R.drawImage(this.tmp, x, y, w, h, x, y, w, h);
+    return [x, y, w, h];
   }
 }

@@ -18,6 +18,7 @@ export class Viewer3D {
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.NeutralToneMapping;
     renderer.toneMappingExposure = 1.0;
+    renderer.transmissionResolutionScale = 0.5; // picture seen through a see-through wall: blurred, so half size will do
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.VSMShadowMap;
     container.appendChild(renderer.domElement);
@@ -79,7 +80,7 @@ export class Viewer3D {
     scene.add(this.table);
     this.group = new THREE.Group();
     scene.add(this.group);
-    this.uniforms = { aoStrength: { value: 1 }, fabricRough: { value: 0.9 }, metalGain: { value: 1 }, cavityStrength: { value: 0.5 }, uCavity: { value: null } };
+    this.uniforms = { aoStrength: { value: 1 }, fabricRough: { value: 0.9 }, metalGain: { value: 1 }, cavityStrength: { value: 0.5 }, uCavity: { value: null }, frostBlur: { value: 1.4 } };
     this.materials = this.makeMaterials();
     this.needs = true;
     this.turntable = false;
@@ -112,16 +113,40 @@ export class Viewer3D {
         sh.uniforms.cavityStrength = self.uniforms.cavityStrength;
         sh.uniforms.metalGain = self.uniforms.metalGain;
         sh.uniforms.uCavity = { get value() { return self.cavityTex[kind]; } };
+        sh.uniforms.uPrint = { get value() { return self.atlasOut; } };
+        sh.uniforms.frostBlur = self.uniforms.frostBlur;
         sh.vertexShader = sh.vertexShader
           .replace('#include <common>', '#include <common>\nattribute float ao;\nvarying float vAo;')
           .replace('#include <begin_vertex>', '#include <begin_vertex>\nvAo = ao;');
         sh.fragmentShader = sh.fragmentShader
-          .replace('#include <common>', '#include <common>\nvarying float vAo;\nuniform float aoStrength;\nuniform float fabricRough;\nuniform float cavityStrength;\nuniform float metalGain;\nuniform sampler2D uCavity;\nfloat printMask = 0.0;')
+          .replace('#include <common>', '#include <common>\nvarying float vAo;\nuniform float aoStrength;\nuniform float fabricRough;\nuniform float cavityStrength;\nuniform float metalGain;\nuniform sampler2D uCavity;\nuniform sampler2D uPrint;\nuniform float frostBlur;\nfloat printMask = 0.0;')
+          // light crosses more of the wall towards the edges of the object: denser there, pale in the middle
+          .replace('#include <normal_pars_fragment>', '#include <normal_pars_fragment>\nfloat wallPath() { return 1.0 / max(0.25, abs(dot(normalize(vNormal), normalize(vViewPosition)))); }')
+          .replace('#include <transmission_fragment>', THREE.ShaderChunk.transmission_fragment
+            .replace('vec3 pos = vWorldPosition;', `vec3 pos = vWorldPosition;
+              float path = wallPath();
+              material.transmission *= pow(transmission, path - 1.0);
+              // a clear shade of the colour picked: its hue is kept, dark colours become smoked plastic
+              vec3 dye = material.diffuseContribution;
+              float top = max(dye.r, max(dye.g, dye.b));
+              vec3 tint = pow(0.95 * mix(vec3(1.0), (dye + 0.02) / (top + 0.02), 0.7) * mix(1.0, top, 0.5), vec3(path));`)
+            .replace('material.roughness, material.diffuseContribution,', 'material.roughness, tint,'))
+          // see-through wall: the blur is a width on the object, the same on screen, in a photo and in the video
+          .replace('#include <transmission_pars_fragment>', THREE.ShaderChunk.transmission_pars_fragment.replace(/float lod = log2[^;]*;/,
+            'float lod = log2(max(1.0, frostBlur * projectionMatrix[1][1] * 0.5 * transmissionSamplerSize.y / max(1.0, vViewPosition.z)));'))
           .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
             printMask = clamp((fabricRough - roughnessFactor) / max(0.05, fabricRough - 0.58), 0.0, 1.0);
             #ifdef USE_NORMALMAP
               float cav = texture2D(uCavity, vNormalMapUv).r;
               diffuseColor.rgb *= mix(1.0, cav, cavityStrength * (1.0 - 0.75 * printMask));
+            #endif
+            // inside of a see-through wall: the back of the print shows, and hides what is behind it
+            #if defined(USE_ROUGHNESSMAP) && defined(USE_MAP)
+              if (opacity < 1.0) {
+                float path = wallPath();
+                diffuseColor.rgb = mix(texture2D(uPrint, vMapUv).rgb, diffuseColor.rgb * 0.88 * pow(0.9, path), 0.12 + 0.88 * texelRoughness.r);
+                diffuseColor.a = mix(0.94, 1.0 - pow(1.0 - opacity, path), texelRoughness.r);
+              }
             #endif`)
           // the room reflected at grazing angles is darker than the backdrop: at full strength it outlines the glaze
           .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
@@ -156,7 +181,7 @@ export class Viewer3D {
   // during a drag: sends only the changed area [x, y, w, h] of an atlas to the graphics card (the whole 4096 px
   // texture is too much to send at every move); false when the texture has to be sent whole
   updateAtlasRegion(side, canvas, [x, y, w, h]) {
-    const tex = side === 'inside' ? this.atlasIn : this.atlasOut;
+    const tex = { inside: this.atlasIn, outside: this.atlasOut, rough: this.roughTex }[side];
     const r = this.renderer, gl = r.getContext(), st = r.state;
     if (!tex || typeof WebGL2RenderingContext === 'undefined' || !(gl instanceof WebGL2RenderingContext)) return false;
     const p = r.properties.get(tex);
@@ -186,7 +211,7 @@ export class Viewer3D {
     };
     if (!this.atlasOut) {
       this.atlasOut = mk(outsideCanvas, true); this.atlasIn = mk(insideCanvas, true); this.roughTex = mk(roughCanvas, false);
-      for (const m of this.materials.outside) { m.map = this.atlasOut; m.roughnessMap = this.roughTex; if (m.metalness) m.metalnessMap = this.roughTex; m.needsUpdate = true; }
+      for (const m of this.materials.outside) { m.map = this.atlasOut; m.roughnessMap = this.roughTex; if (m.metalness) m.metalnessMap = this.roughTex; if (m.transmission) m.transmissionMap = this.roughTex; m.needsUpdate = true; }
       for (const m of this.materials.inside) { m.map = this.atlasIn; m.roughnessMap = this.roughTex; m.needsUpdate = true; }
     } else {
       if (sides.includes('outside')) this.atlasOut.needsUpdate = true;
@@ -218,6 +243,11 @@ export class Viewer3D {
         // bare metal shows wherever nothing is printed (blue channel of the roughness atlas)
         m.metalness = M.metal && side === 'outside' ? 1 : 0; m.metalnessMap = m.metalness ? this.roughTex || null : null;
         m.clearcoat = M.coat || 0; m.clearcoatRoughness = M.coatRough || 0;
+        // see-through plastic: the outside lets the picture behind it through (red channel of the roughness atlas),
+        // the inside is a veil over it, drawn with the solid objects so that it is part of that picture
+        m.transmission = side === 'outside' ? M.frost || 0 : 0; m.transmissionMap = m.transmission ? this.roughTex || null : null;
+        m.opacity = side === 'inside' && M.frost ? M.veil : 1;
+        blended(m, m.opacity < 1);
         if (M.alpha) { m.alphaMap = tex.alpha; m.alphaTest = 0.5; m.side = THREE.FrontSide; } else { m.alphaMap = null; m.alphaTest = 0; }
         m.needsUpdate = true;
       }
@@ -230,8 +260,25 @@ export class Viewer3D {
     this.uniforms.fabricRough.value = M.rough;
     this.uniforms.metalGain.value = M.tinted ? 1.9 : 1;
     this.uniforms.cavityStrength.value = M.cavity * Math.min(1.2, app.texture * 2);
-    this.uniforms.aoStrength.value = app.ao ? 1 : 0;
+    this.uniforms.aoStrength.value = app.ao ? (M.frost ? 0.45 : 1) : 0;
+    this.frost = M.frost || 0;
+    this.setSeeThrough();
     this.requestRender();
+  }
+
+  // light goes through a see-through object: no hard shadow inside it, a paler one on the table, which is also seen
+  // through the wall
+  setSeeThrough() {
+    const on = !!this.frost;
+    for (const m of this.garmentMeshes || []) m.receiveShadow = !on;
+    if (this.garmentMeshes) this.garmentMeshes[1].renderOrder = on ? 3 : 0;
+    this.table.children.forEach((m, i) => {
+      if (m.material.transparent !== on) return;
+      m.renderOrder = on ? i + 1 : 0; m.material.transparent = !on; blended(m.material, on); m.material.needsUpdate = true;
+    });
+    const s = this.shadow ?? 0.55;
+    this.tableShadow.opacity = s * 0.48 * (on ? 0.6 : 1);
+    this.contact.material.opacity = s * 1.1 * (on ? 0.7 : 1);
   }
 
   setGarment(geom, meta) {
@@ -243,6 +290,7 @@ export class Viewer3D {
     const rim = new THREE.Mesh(geom.rim, this.materials.outside);
     for (const m of [out, ins, rim]) { m.castShadow = true; m.receiveShadow = true; this.group.add(m); }
     this.garmentMeshes = [out, ins, rim];
+    this.setSeeThrough();
     // hardware (buttons, zipper, cap button, buckle) follows the surface when the wrinkles change
     this.extras?.dispose();
     this.extras = new Extras(geom, meta);
@@ -333,8 +381,8 @@ export class Viewer3D {
     this.scene.environmentIntensity = 0.75 * sc.ambient;
     this.shadowCatcher.material.opacity = sc.shadow * 0.7;
     this.shadowCatcher.visible = sc.shadow > 0.01 && !this.meta?.rigid;
-    this.tableShadow.opacity = sc.shadow * 0.48;
-    this.contact.material.opacity = sc.shadow * 1.1;
+    this.shadow = sc.shadow;
+    this.setSeeThrough();
     if (this.parts) this.parts.shadow = Math.min(1, sc.shadow * 1.4);
     if (sc.fov && this.camera.fov !== sc.fov) { this.camera.fov = sc.fov; this.camera.updateProjectionMatrix(); this.setView(this.view || 'front', false); }
     this.requestRender();
@@ -405,7 +453,7 @@ export class Viewer3D {
   renderViews(views, w, h) {
     const r = this.renderer;
     const oldPR = r.getPixelRatio();
-    const cam = this.camera.clone();
+    const cam = (this.shotCamera ||= this.camera.clone()).copy(this.camera); // one camera: each one keeps a see-through picture
     cam.aspect = w / h;
     cam.updateProjectionMatrix();
     const c = this.center || new THREE.Vector3(0, 40, 0);
@@ -452,6 +500,12 @@ export class Viewer3D {
     this.resize();
     return url;
   }
+}
+
+// drawn over what is behind it, yet with the solid objects (see-through pictures only hold those); the canvas stays opaque
+function blended(m, on) {
+  m.blending = on ? THREE.CustomBlending : THREE.NormalBlending;
+  m.blendSrcAlpha = on ? THREE.OneFactor : null; m.blendDstAlpha = on ? THREE.OneMinusSrcAlphaFactor : null;
 }
 
 // soft dark spot where an object touches the table (1 = radius of the foot × 1.5)
