@@ -11,6 +11,7 @@ export function h(tag, attrs = {}, ...kids) {
     else if (k === 'style' && typeof v === 'object') Object.assign(el.style, v);
     else if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2).toLowerCase(), v);
     else if (k === 'html') el.innerHTML = v;
+    else if (k === 'value' && name === 'textarea') el.value = v; // not an attribute there
     else if (k in el && typeof v !== 'string') el[k] = v;
     else el.setAttribute(k, v === true ? '' : v);
   }
@@ -105,6 +106,26 @@ export function modal(title, { wide = false, onClose } = {}) {
   back.addEventListener('click', (e) => { if (e.target === back && back.dataset.down) close(); delete back.dataset.down; });
   root.append(back);
   return { el: box, body, foot, close };
+}
+
+// small window next to a button; closed by a choice, a click elsewhere, Escape or the same button
+let popped = null;
+export function popover(anchor, content) {
+  if (popped) { const same = popped.anchor === anchor; popped.close(); if (same) return { close() {} }; }
+  const box = h('div.popover', { role: 'dialog' }, content);
+  document.body.append(box);
+  // beside the button when there is room, else under it, else over it
+  const a = anchor.getBoundingClientRect(), w = box.offsetWidth, hh = box.offsetHeight, gap = 10, m = 8;
+  let x = a.right + gap, y = a.top;
+  if (x + w > innerWidth - m) { x = a.left + a.width / 2 - w / 2; y = a.bottom + gap + hh <= innerHeight - m ? a.bottom + gap : a.top - gap - hh; }
+  box.style.left = Math.max(m, Math.min(x, innerWidth - m - w)) + 'px';
+  box.style.top = Math.max(m, Math.min(y, innerHeight - m - hh)) + 'px';
+  const out = (e) => { if (!box.contains(e.target) && !anchor.contains(e.target)) close(); };
+  const esc = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); anchor.focus(); } };
+  function close() { box.remove(); popped = null; document.removeEventListener('pointerdown', out, true); document.removeEventListener('keydown', esc, true); removeEventListener('resize', close); }
+  document.addEventListener('pointerdown', out, true); document.addEventListener('keydown', esc, true); addEventListener('resize', close);
+  popped = { anchor, close };
+  return popped;
 }
 
 export function confirmBox(text) {

@@ -198,7 +198,7 @@ function drawTextLayer(ctx, l, W, H) {
   ctx.restore();
 }
 
-// star and heart drawn to touch all four sides of their box (0..1), so their size is the printed size
+// every shape touches the four sides of its box (0..1), so its size is the printed size
 export const STAR = (() => {
   const p = [];
   for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + (i * Math.PI) / 5, r = i % 2 ? 0.42 : 1; p.push([Math.cos(a) * r, Math.sin(a) * r]); }
@@ -206,29 +206,43 @@ export const STAR = (() => {
   const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
   return p.map(([x, y]) => [(x - x0) / (x1 - x0), (y - y0) / (y1 - y0)]);
 })();
-// start point, then two cubic curves (control, control, end)
-export const HEART = [[0.5, 1], [-0.3484, 0.4077], [0.0432, -0.3106], [0.5, 0.1431], [0.9568, -0.3106], [1.3484, 0.4077], [0.5, 1]];
+// shapes with straight sides, in their box (0..1)
+export const POLYGONS = {
+  triangle: [[0.5, 0], [1, 1], [0, 1]],
+  diamond: [[0.5, 0], [1, 0.5], [0.5, 1], [0, 0.5]],
+  pentagon: [[0.5, 0], [1, 0.382], [0.809, 1], [0.191, 1], [0, 0.382]],
+  hexagon: [[0.25, 0], [0.75, 0], [1, 0.5], [0.75, 1], [0.25, 1], [0, 0.5]],
+  star: STAR,
+  arrow: [[0, 0.28], [0.58, 0.28], [0.58, 0], [1, 0.5], [0.58, 1], [0.58, 0.72], [0, 0.72]],
+};
+// shapes with curves: start point, then cubic curves (control, control, end)
+export const CURVES = {
+  heart: [[0.5, 1], [-0.3484, 0.4077], [0.0432, -0.3106], [0.5, 0.1431], [0.9568, -0.3106], [1.3484, 0.4077], [0.5, 1]],
+  shield: [[0.5, 0], [0.64, 0.07], [0.82, 0.1], [1, 0.1], [1, 0.23], [1, 0.37], [1, 0.5], [1, 0.78], [0.78, 0.92], [0.5, 1], [0.22, 0.92], [0, 0.78], [0, 0.5], [0, 0.37], [0, 0.23], [0, 0.1], [0.18, 0.1], [0.36, 0.07], [0.5, 0]],
+};
+// the shapes offered (label = i18n key id); h: height for a width of 1, radius: rounded corners
+export const SHAPES = [
+  { id: 'square', shape: 'rect', h: 1 }, { id: 'rounded', shape: 'rect', h: 1, radius: 0.2 }, { id: 'round', shape: 'ellipse', h: 1 },
+  { id: 'triangle', shape: 'triangle', h: 0.866 }, { id: 'diamond', shape: 'diamond', h: 1 }, { id: 'pentagon', shape: 'pentagon', h: 0.951 },
+  { id: 'hexagon', shape: 'hexagon', h: 0.866 }, { id: 'star', shape: 'star', h: 0.951 }, { id: 'heart', shape: 'heart', h: 0.92 },
+  { id: 'shield', shape: 'shield', h: 1.15 }, { id: 'arrow', shape: 'arrow', h: 0.6 }, { id: 'line', shape: 'line', h: 1 / 6 },
+];
 
 export function shapePath(ctx, shape, W, H, radius = 0) {
   ctx.beginPath();
-  switch (shape) {
-    case 'ellipse': ctx.ellipse(W / 2, H / 2, W / 2, H / 2, 0, 0, Math.PI * 2); break;
-    case 'triangle': ctx.moveTo(W / 2, 0); ctx.lineTo(W, H); ctx.lineTo(0, H); ctx.closePath(); break;
-    case 'star': {
-      STAR.forEach(([x, y], i) => (i ? ctx.lineTo(x * W, y * H) : ctx.moveTo(x * W, y * H)));
-      ctx.closePath(); break;
-    }
-    case 'heart': {
-      const [p0, ...cs] = HEART;
-      ctx.moveTo(p0[0] * W, p0[1] * H);
-      for (let i = 0; i < cs.length; i += 3) ctx.bezierCurveTo(cs[i][0] * W, cs[i][1] * H, cs[i + 1][0] * W, cs[i + 1][1] * H, cs[i + 2][0] * W, cs[i + 2][1] * H);
-      ctx.closePath(); break;
-    }
-    case 'line': ctx.rect(0, H * 0.4, W, H * 0.2); break;
-    default: {
-      const r = Math.min(radius, W / 2, H / 2);
-      if (ctx.roundRect) ctx.roundRect(0, 0, W, H, r); else ctx.rect(0, 0, W, H);
-    }
+  if (POLYGONS[shape]) {
+    POLYGONS[shape].forEach(([x, y], i) => (i ? ctx.lineTo(x * W, y * H) : ctx.moveTo(x * W, y * H)));
+    ctx.closePath();
+  } else if (CURVES[shape]) {
+    const [p0, ...cs] = CURVES[shape];
+    ctx.moveTo(p0[0] * W, p0[1] * H);
+    for (let i = 0; i < cs.length; i += 3) ctx.bezierCurveTo(cs[i][0] * W, cs[i][1] * H, cs[i + 1][0] * W, cs[i + 1][1] * H, cs[i + 2][0] * W, cs[i + 2][1] * H);
+    ctx.closePath();
+  } else if (shape === 'ellipse') ctx.ellipse(W / 2, H / 2, W / 2, H / 2, 0, 0, Math.PI * 2);
+  else if (shape === 'line') ctx.rect(0, H * 0.4, W, H * 0.2);
+  else {
+    const r = Math.min(radius, W / 2, H / 2);
+    if (ctx.roundRect) ctx.roundRect(0, 0, W, H, r); else ctx.rect(0, 0, W, H);
   }
 }
 
@@ -256,8 +270,8 @@ export function newTextLayer({ piece, side = 'outside', text = 'FLOCAGE', font =
   l.h = (l.w * m.h) / m.w;
   return l;
 }
-export function newShapeLayer({ piece, side = 'outside', shape = 'rect', x = 0, y = 14 }) {
-  return { id: newId(), type: 'shape', name: shape, shape, color: '#f2c14e', fillMode: 'solid', stops: [{ pos: 0, color: '#f2c14e' }, { pos: 1, color: '#e4572e' }], gradAngle: 90, gradType: 'linear', strokeColor: '#111111', strokeWidth: 0, radius: 0, piece, side, x, y, w: 12, h: shape === 'line' ? 2 : 12, rot: 0, flip: false, opacity: 1, visible: true, locked: false };
+export function newShapeLayer({ piece, side = 'outside', kind = SHAPES[0], name = kind.id, x = 0, y = 14 }) {
+  return { id: newId(), type: 'shape', name, shape: kind.shape, color: '#f2c14e', fillMode: 'solid', stops: [{ pos: 0, color: '#f2c14e' }, { pos: 1, color: '#e4572e' }], gradAngle: 90, gradType: 'linear', strokeColor: '#111111', strokeWidth: 0, radius: 12 * (kind.radius || 0), piece, side, x, y, w: 12, h: 12 * kind.h, rot: 0, flip: false, opacity: 1, visible: true, locked: false };
 }
 
 // file → layer (raster or SVG)

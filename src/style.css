@@ -226,6 +226,28 @@ textarea.input, input.input { width: 100%; background: var(--panel2); border: 1p
 #tip.show { opacity: 1; }
 .mobile-bar { display: none; }
 
+/* choosing a shape, a text and its font */
+.popover { position: fixed; z-index: 90; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); padding: 12px; width: 268px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow: auto; }
+.popover h4 { margin: 0 0 10px; font-size: 13px; font-weight: 600; }
+.shape-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.shape-grid button { border: 1px solid var(--line2); background: transparent; border-radius: 9px; padding: 9px 2px 7px; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 0; }
+.shape-grid button:hover { border-color: var(--accent2); }
+.shape-grid button.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent2); }
+.shape-grid svg { width: 26px; height: 26px; fill: currentColor; overflow: visible; }
+.shape-grid span { font-size: 11.5px; }
+.sidebar .shape-grid { grid-template-columns: repeat(4, 1fr); }
+.text-pick textarea { position: sticky; top: 0; z-index: 1; font-size: 26px; line-height: 1.25; text-align: center; padding: 12px; }
+.text-pick textarea::placeholder { font-family: var(--font); font-size: 17px; line-height: 32px; }
+.text-pick .sec-h { margin-top: 16px; }
+.font-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; }
+.font-card { border: 1px solid var(--line2); background: transparent; border-radius: 10px; padding: 10px 12px 8px; cursor: pointer; display: flex; flex-direction: column; gap: 4px; min-width: 0; text-align: center; }
+.font-card:hover { border-color: var(--accent2); }
+.font-card.on { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+.font-card b { font-weight: 400; font-size: 25px; line-height: 38px; height: 38px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.font-card small { color: var(--muted); font-size: 11.5px; }
+.font-btn { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 15px; min-width: 0; }
+.font-btn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 /* phones & small tablets */
 @media (max-width: 900px) {
   html, body { font-size: 14px; }
@@ -251,6 +273,8 @@ textarea.input, input.input { width: 100%; background: var(--panel2); border: 1p
   .render-cols { grid-template-columns: 1fr; }
   .modal { max-height: calc(100vh - 16px); }
   .modal-back { padding: 8px; }
+  .font-grid { grid-template-columns: 1fr 1fr; }
+  .font-card b { font-size: 21px; }
 }
 /* photos PDF: pick the views */
 .view-pick { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }

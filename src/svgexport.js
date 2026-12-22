@@ -1,5 +1,5 @@
 // Vector artwork for the Illustrator mockup: shapes, text (converted to outlines with opentype.js) and SVG images, in cm.
-import { textLines, STAR, HEART } from './layers.js';
+import { textLines, POLYGONS, CURVES } from './layers.js';
 import { loadOutlines } from './outlines.js';
 import { store } from './state.js';
 
@@ -33,15 +33,12 @@ function gradientDef(defs, w, h, stops, angle = 90, type = 'linear') {
   return `url(#${id})`;
 }
 
-function shapeD(shape, W, H, r = 0) {
+export function shapeD(shape, W, H, r = 0) {
+  const P = ([x, y]) => n(x * W) + ' ' + n(y * H);
+  if (POLYGONS[shape]) return 'M' + POLYGONS[shape].map(P).join('L') + 'Z';
+  if (CURVES[shape]) return 'M' + CURVES[shape].map((q, i) => (i % 3 === 1 ? 'C' : i ? ' ' : '') + P(q)).join('') + 'Z';
   switch (shape) {
     case 'ellipse': return `M${n(W)} ${n(H / 2)}A${n(W / 2)} ${n(H / 2)} 0 1 1 0 ${n(H / 2)}A${n(W / 2)} ${n(H / 2)} 0 1 1 ${n(W)} ${n(H / 2)}Z`;
-    case 'triangle': return `M${n(W / 2)} 0L${n(W)} ${n(H)}L0 ${n(H)}Z`;
-    case 'star': return STAR.map(([x, y], i) => (i ? 'L' : 'M') + n(x * W) + ' ' + n(y * H)).join('') + 'Z';
-    case 'heart': {
-      const P = HEART.map(([x, y]) => n(x * W) + ' ' + n(y * H));
-      return `M${P[0]}C${P[1]} ${P[2]} ${P[3]}C${P[4]} ${P[5]} ${P[6]}Z`;
-    }
     case 'line': return `M0 ${n(H * 0.4)}H${n(W)}V${n(H * 0.6)}H0Z`;
     default: {
       const R = Math.min(r, W / 2, H / 2);

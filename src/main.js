@@ -9,7 +9,7 @@ import { PatternEditor } from './pattern2d.js';
 import { Panels } from './panels.js';
 import { Tools } from './tools.js';
 import { h, modal, seg, toast, initTips, confirmBox, icon, I } from './ui.js';
-import { ensureImages, layerFromFile, fileDataUrl, newTextLayer, newShapeLayer, invalidateLayer, imageReady, loadAssetImage, migrateTextLayer } from './layers.js';
+import { ensureImages, layerFromFile, fileDataUrl, newTextLayer, newShapeLayer, invalidateLayer, imageReady, loadAssetImage, measureText, migrateTextLayer } from './layers.js';
 import { listProjects, getProject, putProject, deleteProject } from './projects.js';
 import { saveBlob } from './platform.js';
 import { exportVideo, exportPhotos, exportMockup, projectSlug } from './exports.js';
@@ -17,6 +17,8 @@ import { exportModel } from './export3d.js';
 import { isPdf, pdfToPng } from './pdfimport.js';
 import { loadOutlines } from './outlines.js';
 import { adaptLayers } from './placement.js';
+import { pickText, pickShape } from './picker.js';
+import { FONTS } from './fonts.js';
 
 const base = import.meta.env?.BASE_URL ?? './';
 const mobile = matchMedia('(max-width: 900px)').matches || /Android|iPhone|iPad/i.test(navigator.userAgent);
@@ -227,10 +229,11 @@ app.addImages = async (files, at) => {
     addLayer(l);
   }
 };
-app.addText = async () => {
-  await loadFont('Anton');
+app.addText = async ({ text = 'FLOCAGE', font = 'Anton' } = {}) => {
+  await loadFont(font);
   const pl = app.editor.defaultPlacement();
-  const l = newTextLayer({ piece: pl.piece, side: app.editor.side, text: 'FLOCAGE', font: 'Anton' });
+  const l = newTextLayer({ piece: pl.piece, side: app.editor.side, text, font });
+  l.name = textName(text);
   if (pl.wrap) l.wrap = true;
   fitSmall(l, pl);
   const lum = parseInt((app.g.meta.pieces.find((p) => p.id === pl.piece)?.color || store.project.fabric.color).slice(1), 16);
@@ -239,21 +242,40 @@ app.addText = async () => {
   l.y = pl.fixedY ? pl.y : pl.y + l.h / 2;
   addLayer(l);
 };
-app.addShape = () => {
+const textName = (s) => s.trim().split('\n')[0].slice(0, 30) || 'text';
+app.addShape = (kind) => {
   const pl = app.editor.defaultPlacement();
-  const l = newShapeLayer({ piece: pl.piece, side: app.editor.side, shape: 'star' });
+  const l = newShapeLayer({ piece: pl.piece, side: app.editor.side, kind, name: kind && t(kind.id) });
   if (pl.wrap) l.wrap = true;
+  const w = l.w;
   fitSmall(l, pl);
+  l.radius *= l.w / w;
   l.y = pl.fixedY ? pl.y : pl.y + l.h / 2;
   addLayer(l);
 };
+// the buttons ask first: which text in which font, which shape
+app.pickText = () => pickText({}, (text, font) => app.addText({ text, font }));
+app.pickShape = (anchor) => pickShape(anchor, app.addShape);
+// another text or font for a text already placed: the letters keep their size, within the piece
+app.editText = (l) => pickText({ text: l.text, font: l.font, title: t('editText'), ok: t('apply') }, async (text, font) => {
+  const weights = FONTS.find((f) => f.family === font).weights, weight = weights.includes(l.weight) ? l.weight : weights[0];
+  await loadFont(font, weight);
+  store.checkpoint();
+  const pad = (l.strokeWidth || 0) * 2, a = measureText(l), k = l.w / (a.w + pad);
+  Object.assign(l, { text, font, weight, name: textName(text) });
+  const b = measureText(l), pc = app.g.meta.pieces.find((p) => p.id === l.piece);
+  const w = Math.min(k * (b.w + pad), Math.max(l.w, (pc.bbox[2] - pc.bbox[0]) * 0.9));
+  l.h = (w * (b.h + pad)) / (b.w + pad); l.w = w;
+  invalidateLayer(l.id);
+  store.emit({ layers: true, selection: true });
+});
 // text and shapes on small print areas (cap front, chest logo of the vest)
 function fitSmall(l, pl) {
   const kind = app.g.meta.kind;
   const maxW = pl.h ? pl.w : pl.w ? pl.w + 1 : kind === 'cap' ? 9 : kind === 'vest' ? 10 : null, maxH = pl.h || (kind === 'cap' ? 5.5 : 8);
   if (pl.x) l.x = pl.x;
-  if (!maxW) return;
-  const k = Math.min(1, maxW / l.w, maxH / l.h);
+  // on a garment: a short text (a number) is not taller than a big back number
+  const k = maxW ? Math.min(1, maxW / l.w, maxH / l.h) : Math.min(1, 20 / l.h);
   l.w *= k; l.h *= k;
 }
 app.deleteLayers = (ids) => {
@@ -485,7 +507,7 @@ function bindUI() {
     app.editor.tool = b.dataset.tool;
     document.querySelectorAll('.toolbar-v [data-tool]').forEach((x) => x.classList.toggle('on', x === b));
   }));
-  document.querySelectorAll('.toolbar-v [data-act]').forEach((b) => b.addEventListener('click', () => ({ image: app.pickImage, text: app.addText, shape: app.addShape })[b.dataset.act]()));
+  document.querySelectorAll('.toolbar-v [data-act]').forEach((b) => b.addEventListener('click', () => ({ image: app.pickImage, text: app.pickText, shape: app.pickShape })[b.dataset.act](b)));
   document.querySelectorAll('#unitSeg button').forEach((b) => b.addEventListener('click', () => {
     store.project.units = b.dataset.unit;
     document.querySelectorAll('#unitSeg button').forEach((x) => x.classList.toggle('on', x === b));
@@ -499,7 +521,7 @@ function bindUI() {
     else if (z === 'grid') { E.grid = !E.grid; b.classList.toggle('on', E.grid); E.needs = true; }
   }));
   app.editor.onZoom = (z) => { $('#zoomVal').textContent = Math.round(z * 100) + '%'; };
-  app.editor.onEdit = (l) => { store.select([l.id]); document.querySelector('.tabs [data-tab=design]').click(); };
+  app.editor.onEdit = (l) => { store.select([l.id]); document.querySelector('.tabs [data-tab=design]').click(); if (l.type === 'text' && !l.locked) app.editText(l); };
   // 3D pane
   document.querySelectorAll('#camSeg button').forEach((b) => b.addEventListener('click', () => app.viewer.setView(b.dataset.cam)));
   $('#btnResetView').addEventListener('click', () => app.viewer.setView(app.viewer.startView));

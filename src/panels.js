@@ -8,6 +8,7 @@ import { GOBOS, drawGobo } from './gobos.js';
 import { FONTS } from './fonts.js';
 import { renderLayer, measureText, invalidateLayer } from './layers.js';
 import { fmt } from './pattern2d.js';
+import { shapeGrid, shapeOf } from './picker.js';
 
 export const GARMENT_COLOURS = ['#f6f5f1', '#1c1c1e', '#3a3d42', '#b8b9b6', '#1f2a44', '#2a4fa0', '#9cc3e0', '#2f6b4f', '#6b6a3e', '#d8c8a8', '#8a5a3b', '#5e1f2b', '#b3262d', '#e2672b', '#f2c14e', '#f2b8c6', '#5b3f86'];
 const BACKDROP_COLOURS = ['#f4f3f0', '#ffffff', '#ebe6dc', '#d9d3c7', '#cfd8d3', '#d5dce5', '#ead7d0', '#f1e3c6', '#8f9793', '#2b2d30', '#121314'];
@@ -207,7 +208,7 @@ export class Panels {
     const big = (ic, label, fn) => { const b = h('button.big-btn', {}, icon(ic), label); b.addEventListener('click', fn); return b; };
     el.replaceChildren(section(t('artwork'),
       h('div.sub', {}, t('artworkSub')),
-      h('div.grid3', {}, big(I.image, t('image'), () => app.pickImage()), big(I.text, t('text'), () => app.addText()), big(I.shape, t('shape'), () => app.addShape())),
+      h('div.grid3', {}, big(I.image, t('image'), () => app.pickImage()), big(I.text, t('text'), () => app.pickText()), big(I.shape, t('shape'), (e) => app.pickShape(e.currentTarget))),
       h('div.sec-h', { style: { marginTop: '16px' } }, h('h4', {}, `${t('layers')} (${L.length})`)),
       list));
   }
@@ -346,23 +347,15 @@ export class Panels {
     ta.addEventListener('keydown', (e) => e.stopPropagation());
     ta.addEventListener('input', () => { l.text = ta.value; l.name = ta.value.split('\n')[0].slice(0, 30) || 'text'; invalidateLayer(l.id); this.refit(l); liveEdit(() => {}); });
     ta.addEventListener('change', endEdit);
-    const fontSel = h('select.select', { style: { flex: 1 } }, FONTS.map((f) => h('option', { value: f.family, selected: f.family === l.font, style: { fontFamily: `"${f.family}"` } }, f.family)));
+    const fontBtn = h('button.select.font-btn', { type: 'button', style: { flex: 1, fontFamily: `"${l.font}"` }, title: t('chooseFont') }, h('span', {}, l.font), icon(I.down, 14));
+    fontBtn.addEventListener('click', () => app.editText(l));
     const weights = () => (FONTS.find((f) => f.family === l.font)?.weights || [400]);
     const wSel = h('select.select', { style: { minWidth: '80px' } }, weights().map((w) => h('option', { value: w, selected: w === l.weight }, w)));
-    fontSel.addEventListener('change', async () => {
-      store.checkpoint();
-      l.font = fontSel.value;
-      if (!weights().includes(l.weight)) l.weight = weights()[0];
-      await app.loadFont(l.font, l.weight);
-      invalidateLayer(l.id); this.refit(l);
-      store.emit({ layers: true, src: 'panel' });
-      this.renderSelected();
-    });
     wSel.addEventListener('change', async () => { store.checkpoint(); l.weight = +wSel.value; await app.loadFont(l.font, l.weight); invalidateLayer(l.id); this.refit(l); store.emit({ layers: true, src: 'panel' }); });
     return h('div', { style: { marginTop: '14px' } },
       h('div.sec-h', {}, h('h4', {}, t('textContent'))),
       ta,
-      h('div.row', {}, fontSel, wSel),
+      h('div.row', {}, fontBtn, wSel),
       this.fillTools(l, edit, startEdit, liveEdit, endEdit, false),
       slider(t('letterSpacing'), l.spacing || 0, { min: -0.1, max: 0.6, step: 0.005, onChange: (p) => { if (p === 'start') startEdit(); else endEdit(); }, onInput: (v) => { l.spacing = v; invalidateLayer(l.id); this.refit(l); liveEdit(() => {}); } }),
       slider(t('lineHeight'), l.lineHeight || 1.1, { min: 0.7, max: 2, step: 0.01, onChange: (p) => { if (p === 'start') startEdit(); else endEdit(); }, onInput: (v) => { l.lineHeight = v; invalidateLayer(l.id); this.refit(l); liveEdit(() => {}); } }),
@@ -372,12 +365,13 @@ export class Panels {
   }
 
   shapeTools(l, edit, startEdit, liveEdit, endEdit) {
-    const shapes = ['rect', 'ellipse', 'triangle', 'star', 'heart', 'line'];
-    const chips = h('div.chips', {}, shapes.map((s) => {
-      const b = h('button.chip' + (l.shape === s ? '.on' : ''), {}, t(s));
-      b.addEventListener('click', () => { edit(() => { l.shape = s; l.name = s; if (s === 'line') l.h = Math.min(l.h, 2); }, { invalidate: true }); this.renderSelected(); });
-      return b;
-    }));
+    const chips = shapeGrid(shapeOf(l), (s) => {
+      edit(() => {
+        if ((s.shape === 'line') !== (l.shape === 'line')) l.h = l.w * s.h; // a line is flat, the others are not
+        Object.assign(l, { shape: s.shape, name: t(s.id), radius: (s.radius || 0) * Math.min(l.w, l.h) });
+      }, { invalidate: true });
+      this.renderSelected();
+    });
     const parts = [h('div.sec-h', { style: { marginTop: '14px' } }, h('h4', {}, t('shape'))), chips, this.fillTools(l, edit, startEdit, liveEdit, endEdit, true), this.strokeTools(l, edit, startEdit, liveEdit, endEdit, 3)];
     if (l.shape === 'rect') parts.push(slider(t('cornerRadius'), l.radius || 0, { min: 0, max: 10, step: 0.1, fmt: (v) => (+v).toFixed(1), onChange: (p) => { if (p === 'start') startEdit(); else endEdit(); }, onInput: (v) => { l.radius = v; invalidateLayer(l.id); liveEdit(() => {}); } }));
     return h('div', {}, ...parts);
