@@ -4,7 +4,7 @@ import { store } from './state.js';
 import { t } from './i18n.js';
 import { h, modal, slider, seg, toast } from './ui.js';
 import { imageReady, loadAssetImage, invalidateLayer, makeCanvas } from './layers.js';
-import { hexToRgb } from './atlas.js';
+import { hexToRgb } from './colour.js';
 
 const srcImage = (l) => imageReady.get(l.asset);
 

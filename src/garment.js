@@ -2,7 +2,7 @@
 // fabric thickness, rounded folded edges at hems, welded smooth normals, atlas UVs from the sewing pattern.
 import * as THREE from 'three';
 
-const TYPES = { Float32Array, Uint8Array, Uint32Array, Int32Array };
+const TYPES = { Float32Array, Int16Array, Uint8Array, Uint32Array, Int32Array };
 const base = import.meta.env?.BASE_URL ?? './';
 
 export async function loadGarment(id) {
@@ -10,6 +10,10 @@ export async function loadGarment(id) {
     fetch(`${base}garments/${id}.json`).then((r) => r.json()),
     fetch(`${base}garments/${id}.bin`).then((r) => r.arrayBuffer()),
   ]);
+  return parseGarment(id, meta, buf);
+}
+
+export function parseGarment(id, meta, buf) {
   const get = (n) => { const b = meta.buffers[n]; return new TYPES[b.type](buf, b.offset, b.length); };
   const g = {
     meta, id,
@@ -17,6 +21,8 @@ export async function loadGarment(id) {
     aoOut: get('aoOut'), aoIn: get('aoIn'), index: get('index'), weld: get('weld'), free: get('free'),
   };
   g.N = meta.vertexCount;
+  if (!g.smooth.length) g.smooth = g.position; // rigid object: nothing to smooth
+  if (meta.parts) for (const k of ['partPos', 'partNor', 'partAo', 'partIdx', 'floorShade']) g[k] = get(k);
   // which segments are sewn
   const sewn = new Set();
   for (const s of meta.seams) for (const r of [...s.a, ...s.b]) sewn.add(r.replace(/^-/, ''));

@@ -8,6 +8,7 @@ import { makeStudioEquirect } from './env.js';
 // turn of the garment for each named view (side = the wearer's left side toward the camera)
 export const VIEW_ANGLES = { front: 0, threequarter: 0.55, side: Math.PI / 2, back: Math.PI, sideR: -Math.PI / 2, threequarterR: -0.55 };
 import { Extras } from './extras.js';
+import { Parts } from './parts.js';
 
 export class Viewer3D {
   constructor(container) {
@@ -24,11 +25,8 @@ export class Viewer3D {
     this.maxAniso = renderer.capabilities.getMaxAnisotropy();
     const scene = new THREE.Scene();
     this.scene = scene;
-    this.envEquirect = makeStudioEquirect();
-    const pm = new THREE.PMREMGenerator(renderer);
-    this.envTex = pm.fromEquirectangular(this.envEquirect).texture;
-    pm.dispose();
-    scene.environment = this.envTex;
+    this.envs = {};
+    this.setStudio(false);
     scene.background = new THREE.Color(0xf4f3f0);
     this.camera = new THREE.PerspectiveCamera(30, 1, 5, 3000);
     this.controls = new OrbitControls(this.camera, renderer.domElement);
@@ -81,16 +79,28 @@ export class Viewer3D {
     scene.add(this.table);
     this.group = new THREE.Group();
     scene.add(this.group);
-    this.uniforms = { aoStrength: { value: 1 }, fabricRough: { value: 0.9 }, cavityStrength: { value: 0.5 }, uCavity: { value: null } };
+    this.uniforms = { aoStrength: { value: 1 }, fabricRough: { value: 0.9 }, metalGain: { value: 1 }, cavityStrength: { value: 0.5 }, uCavity: { value: null } };
     this.materials = this.makeMaterials();
     this.needs = true;
     this.turntable = false;
+    this.margin = 1; // more room around garments (3D file)
     this.clock = new THREE.Timer();
     this.resizeObs = new ResizeObserver(() => this.resize());
     this.resizeObs.observe(container);
     this.resize();
     this.loop = this.loop.bind(this);
     renderer.setAnimationLoop(this.loop);
+  }
+
+  // reflections of the room; objects with metal parts get light cards around the table
+  setStudio(table) {
+    const E = this.envs[table] ||= (() => {
+      const map = makeStudioEquirect(table), pm = new THREE.PMREMGenerator(this.renderer), tex = pm.fromEquirectangular(map).texture;
+      pm.dispose();
+      return { map, tex };
+    })();
+    this.envEquirect = E.map;
+    this.scene.environment = E.tex;
   }
 
   makeMaterials() {
@@ -100,12 +110,13 @@ export class Viewer3D {
         sh.uniforms.aoStrength = self.uniforms.aoStrength;
         sh.uniforms.fabricRough = self.uniforms.fabricRough;
         sh.uniforms.cavityStrength = self.uniforms.cavityStrength;
+        sh.uniforms.metalGain = self.uniforms.metalGain;
         sh.uniforms.uCavity = { get value() { return self.cavityTex[kind]; } };
         sh.vertexShader = sh.vertexShader
           .replace('#include <common>', '#include <common>\nattribute float ao;\nvarying float vAo;')
           .replace('#include <begin_vertex>', '#include <begin_vertex>\nvAo = ao;');
         sh.fragmentShader = sh.fragmentShader
-          .replace('#include <common>', '#include <common>\nvarying float vAo;\nuniform float aoStrength;\nuniform float fabricRough;\nuniform float cavityStrength;\nuniform sampler2D uCavity;\nfloat printMask = 0.0;')
+          .replace('#include <common>', '#include <common>\nvarying float vAo;\nuniform float aoStrength;\nuniform float fabricRough;\nuniform float cavityStrength;\nuniform float metalGain;\nuniform sampler2D uCavity;\nfloat printMask = 0.0;')
           .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
             printMask = clamp((fabricRough - roughnessFactor) / max(0.05, fabricRough - 0.58), 0.0, 1.0);
             #ifdef USE_NORMALMAP
@@ -114,6 +125,8 @@ export class Viewer3D {
             #endif`)
           // the room reflected at grazing angles is darker than the backdrop: at full strength it outlines the glaze
           .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
+            // coloured metal mirrors a dark room: lifted so that it shows the colour picked
+            material.specularColorBlended = mix(material.specularColorBlended, material.specularColorBlended * metalGain + 0.05 * (metalGain - 1.0), metalnessFactor);
             #ifdef USE_CLEARCOAT
               material.clearcoatF90 = 0.35;
             #endif`)
@@ -131,6 +144,7 @@ export class Viewer3D {
       mat.customProgramCacheKey = () => 'fabric-' + kind;
       return mat;
     };
+    this.custom = custom;
     const mk = (kind) => custom(new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 1, metalness: 0, sheen: 0.5, sheenRoughness: 0.7, sheenColor: new THREE.Color(0.6, 0.6, 0.6), specularIntensity: 0.35 }), kind);
     this.cavityTex = { main: null, rib: null, mesh: null };
     return {
@@ -172,7 +186,7 @@ export class Viewer3D {
     };
     if (!this.atlasOut) {
       this.atlasOut = mk(outsideCanvas, true); this.atlasIn = mk(insideCanvas, true); this.roughTex = mk(roughCanvas, false);
-      for (const m of this.materials.outside) { m.map = this.atlasOut; m.roughnessMap = this.roughTex; m.needsUpdate = true; }
+      for (const m of this.materials.outside) { m.map = this.atlasOut; m.roughnessMap = this.roughTex; if (m.metalness) m.metalnessMap = this.roughTex; m.needsUpdate = true; }
       for (const m of this.materials.inside) { m.map = this.atlasIn; m.roughnessMap = this.roughTex; m.needsUpdate = true; }
     } else {
       if (sides.includes('outside')) this.atlasOut.needsUpdate = true;
@@ -201,6 +215,8 @@ export class Viewer3D {
         const fc = new THREE.Color(fabric.color);
         m.sheenColor.copy(fc).lerp(new THREE.Color(1, 1, 1), 0.55).multiplyScalar(0.8);
         m.specularIntensity = M.specular ?? 0.35;
+        // bare metal shows wherever nothing is printed (blue channel of the roughness atlas)
+        m.metalness = M.metal && side === 'outside' ? 1 : 0; m.metalnessMap = m.metalness ? this.roughTex || null : null;
         m.clearcoat = M.coat || 0; m.clearcoatRoughness = M.coatRough || 0;
         if (M.alpha) { m.alphaMap = tex.alpha; m.alphaTest = 0.5; m.side = THREE.FrontSide; } else { m.alphaMap = null; m.alphaTest = 0; }
         m.needsUpdate = true;
@@ -208,9 +224,11 @@ export class Viewer3D {
     }
     this.fabricColour = fabric.color;
     this.extras?.setColor(fabric.color);
+    this.parts?.setAppearance(app, fabric);
     // the mesh slot uses mesh texture even if the garment material is something else
     const M = MATERIALS[app.material] || MATERIALS.cotton;
     this.uniforms.fabricRough.value = M.rough;
+    this.uniforms.metalGain.value = M.tinted ? 1.9 : 1;
     this.uniforms.cavityStrength.value = M.cavity * Math.min(1.2, app.texture * 2);
     this.uniforms.aoStrength.value = app.ao ? 1 : 0;
     this.requestRender();
@@ -230,6 +248,10 @@ export class Viewer3D {
     this.extras = new Extras(geom, meta);
     if (this.fabricColour) this.extras.setColor(this.fabricColour);
     this.group.add(this.extras.group);
+    // everything of an object that is not printed (housing, metal, lenses)
+    this.parts?.dispose();
+    this.parts = meta.parts ? new Parts(geom.g, this.custom) : null;
+    if (this.parts) this.group.add(this.parts.group);
     geom.onUpdate = () => { this.extras?.update(); this.requestRender(); };
     // hanger
     this.hanger = null;
@@ -248,22 +270,43 @@ export class Viewer3D {
     // framing: a cap is seen slightly from above and from further away (its brim comes toward the camera)
     this.framing = meta.kind === 'cap' ? { k: 1.5, el: 0.36 } : meta.kind === 'tote' ? { k: 1.04, el: 0.05 }
       : meta.rigid ? { k: 1.1, el: 0.24 } : { k: 1, el: 0.04 };
+    this.setStudio(!!meta.parts);
     this.table.visible = !!meta.rigid;
     if (meta.rigid) {
       this.table.position.y = b.min[1];
-      this.contact.scale.setScalar(meta.foot * 1.5);
+      this.contact.visible = !meta.floor; // the other objects bring their own contact shadow
+      if (meta.foot) this.contact.scale.setScalar(meta.foot * 1.5);
     }
     // thin hard walls shadow themselves along their edges without a larger offset
     this.key.shadow.normalBias = meta.rigid ? 0.6 : 0.02;
     this.backdrop.position.set(0, 40, -70);
     this.backdrop.quaternion.identity();
     this.backdrop.scale.setScalar(1);
-    this.setView('front', false);
+    this.fitPoints = meta.parts ? [geom.g.partPos, geom.g.position].flatMap((P) => { const q = []; for (let i = 0; i < P.length; i += 21) q.push([P[i], P[i + 1] - this.center.y, P[i + 2]]); return q; }) : null;
+    this.setView(this.startView, false);
     this.requestRender();
   }
 
+  // the view that shows the product best, and the turn of each named view (sunglasses are turned further)
+  get startView() { return this.meta?.views?.start || 'front'; }
+  angleOf(v) { return this.meta?.views?.angles?.[v] ?? VIEW_ANGLES[v] ?? 0; }
+
+  // distance from which an object stays in the picture all the way round (camera at `el` above the horizon)
+  fitDistance(fov, aspect, fill = 0.86, tall = fill) {
+    const el = this.framing.el, s = Math.hypot(1, el), t = Math.tan(THREE.MathUtils.degToRad(fov / 2)), tv = t * tall, th = t * fill * aspect;
+    let d = 0;
+    for (let k = 0; k < 24; k++) {
+      const c = Math.cos((k * Math.PI) / 12), n = Math.sin((k * Math.PI) / 12);
+      for (const [x, y, z] of this.fitPoints) {
+        const px = x * c + z * n, pz = z * c - x * n, depth = (y * el + pz) / s, up = (y - pz * el) / s;
+        d = Math.max(d, depth + Math.abs(px) / th, depth + Math.abs(up) / tv);
+      }
+    }
+    return d / s;
+  }
+
   // width swept by an object turning on the table
-  turnWidth(b) { return 2 * Math.max(Math.abs(b.min[0]), Math.abs(b.max[0])); }
+  turnWidth(b) { return 2 * Math.max(...[0, 2].flatMap((c) => [Math.abs(b.min[c]), Math.abs(b.max[c])])); }
 
   setHanger(visible, colour) {
     if (!this.hanger) return;
@@ -292,6 +335,7 @@ export class Viewer3D {
     this.shadowCatcher.visible = sc.shadow > 0.01 && !this.meta?.rigid;
     this.tableShadow.opacity = sc.shadow * 0.48;
     this.contact.material.opacity = sc.shadow * 1.1;
+    if (this.parts) this.parts.shadow = Math.min(1, sc.shadow * 1.4);
     if (sc.fov && this.camera.fov !== sc.fov) { this.camera.fov = sc.fov; this.camera.updateProjectionMatrix(); this.setView(this.view || 'front', false); }
     this.requestRender();
   }
@@ -299,12 +343,13 @@ export class Viewer3D {
   // views turn the garment (not the camera) so the backdrop and the studio light stay in place
   setView(v, animate = true) {
     this.view = v;
-    const a = VIEW_ANGLES[v] ?? 0;
+    const a = this.angleOf(v);
     const fit = this.size ? this.size * 0.62 / Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) : 200;
     const d = fit * Math.max(1, 0.9 / Math.max(0.5, this.camera.aspect));
     const c = this.center || new THREE.Vector3(0, 40, 0);
     const f = this.framing || { k: 1, el: 0.04 };
-    const to = new THREE.Vector3(c.x, c.y + d * f.k * f.el, c.z + d * f.k);
+    const dz = this.fitPoints ? this.fitDistance(this.camera.fov, this.camera.aspect, 0.86, 0.7) : d * f.k * this.margin; // clear of the buttons over the view
+    const to = new THREE.Vector3(c.x, c.y + dz * f.el, c.z + dz);
     const rotTo = -a;
     if (!animate) { this.group.rotation.y = rotTo; this.camera.position.copy(to); this.controls.target.copy(c); this.controls.update(); this.requestRender(); return; }
     const from = this.camera.position.clone(), t0 = performance.now();
@@ -317,7 +362,7 @@ export class Viewer3D {
       const fa = Math.atan2(from.x - c.x, from.z - c.z);
       let da = -fa; if (da > Math.PI) da -= Math.PI * 2; if (da < -Math.PI) da += Math.PI * 2;
       const ang = fa + da * e;
-      const fd = Math.hypot(from.x - c.x, from.z - c.z), dd = fd + (d - fd) * e;
+      const fd = Math.hypot(from.x - c.x, from.z - c.z), dd = fd + ((this.fitPoints ? dz : d * this.margin) - fd) * e;
       this.camera.position.set(c.x + Math.sin(ang) * dd, from.y + (to.y - from.y) * e, c.z + Math.cos(ang) * dd);
       this.group.rotation.y = rotFrom + dr * e;
       this.controls.target.lerpVectors(fromT, c, e);
@@ -369,16 +414,18 @@ export class Viewer3D {
     const gh = (b.max[1] - b.min[1]) + (this.hanger?.visible ? 12 : 0);
     const gw = Math.max(b.max[0] - b.min[0], this.meta.kind === 'cap' ? (b.max[2] - b.min[2]) * 0.95 : 0, this.meta.rigid ? this.turnWidth(b) * 0.96 : 0);
     const d = Math.max((gh * 0.58) / Math.tan(fov), (gw * 0.58) / (Math.tan(fov) * cam.aspect));
+    const dFit = this.fitPoints ? this.fitDistance(cam.fov, w / h, 0.9) : 0;
     const rot = this.group.rotation.y;
     this.group.rotation.y = 0;
     r.setPixelRatio(1);
     r.setSize(w, h, false);
     const out = [];
     for (const v of views) {
-      const a = VIEW_ANGLES[v] ?? 0;
+      const a = this.angleOf(v);
       this.group.rotation.y = -a;
       const f = this.framing || { k: 1, el: 0.04 };
-      cam.position.set(c.x, c.y + d * f.k * f.el, c.z + d * (f.k > 1 ? 1 + (f.k - 1) * 0.5 : 1));
+      if (this.fitPoints) cam.position.set(c.x, c.y + dFit * f.el, c.z + dFit);
+      else cam.position.set(c.x, c.y + d * f.k * f.el, c.z + d * (f.k > 1 ? 1 + (f.k - 1) * 0.5 : 1));
       cam.lookAt(c);
       cam.updateMatrixWorld();
       r.render(this.scene, cam);

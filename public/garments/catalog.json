@@ -1,6 +1,7 @@
 [
  {
   "id": "tee",
+  "category": "textile",
   "name": {
    "fr": "T-shirt manches courtes",
    "en": "Short sleeve T-shirt"
@@ -15,6 +16,7 @@
  },
  {
   "id": "longsleeve",
+  "category": "textile",
   "name": {
    "fr": "T-shirt manches longues",
    "en": "Long sleeve T-shirt"
@@ -29,6 +31,7 @@
  },
  {
   "id": "hoodie",
+  "category": "textile",
   "name": {
    "fr": "Sweat à capuche",
    "en": "Hoodie"
@@ -43,6 +46,7 @@
  },
  {
   "id": "polo-longsleeve",
+  "category": "textile",
   "name": {
    "fr": "Polo manches longues",
    "en": "Long sleeve polo"
@@ -57,6 +61,7 @@
  },
  {
   "id": "polo",
+  "category": "textile",
   "name": {
    "fr": "Polo manches courtes",
    "en": "Short sleeve polo"
@@ -71,6 +76,7 @@
  },
  {
   "id": "jacket",
+  "category": "textile",
   "name": {
    "fr": "Veste zippée",
    "en": "Zip jacket"
@@ -85,6 +91,7 @@
  },
  {
   "id": "puffer-vest",
+  "category": "textile",
   "name": {
    "fr": "Doudoune sans manches",
    "en": "Puffer vest"
@@ -99,6 +106,7 @@
  },
  {
   "id": "tote",
+  "category": "textile",
   "name": {
    "fr": "Tote bag",
    "en": "Tote bag"
@@ -113,6 +121,7 @@
  },
  {
   "id": "cap",
+  "category": "textile",
   "name": {
    "fr": "Casquette",
    "en": "Cap"
@@ -127,6 +136,7 @@
  },
  {
   "id": "mug",
+  "category": "object",
   "name": {
    "fr": "Mug en céramique",
    "en": "Ceramic mug"
@@ -141,6 +151,7 @@
  },
  {
   "id": "cup",
+  "category": "object",
   "name": {
    "fr": "Gobelet en plastique",
    "en": "Plastic cup"
@@ -152,5 +163,80 @@
   "family": "drinkware",
   "kind": "cup",
   "material": "plastic"
+ },
+ {
+  "id": "bottle",
+  "category": "object",
+  "name": {
+   "fr": "Gourde isotherme",
+   "en": "Insulated bottle"
+  },
+  "cut": {
+   "fr": "Inox 500 ml, impression tout autour",
+   "en": "Stainless steel 500 ml, printed all round"
+  },
+  "family": "object",
+  "kind": "bottle",
+  "material": "metallic"
+ },
+ {
+  "id": "tape",
+  "category": "object",
+  "name": {
+   "fr": "Mètre ruban",
+   "en": "Tape measure"
+  },
+  "cut": {
+   "fr": "Coque antichoc, une face imprimée",
+   "en": "Shockproof shell, one printed face"
+  },
+  "family": "object",
+  "kind": "tape",
+  "material": "plastic"
+ },
+ {
+  "id": "keytape",
+  "category": "object",
+  "name": {
+   "fr": "Mètre porte-clés",
+   "en": "Key-ring tape measure"
+  },
+  "cut": {
+   "fr": "Carré 5 cm, deux faces imprimées",
+   "en": "5 cm square, two printed faces"
+  },
+  "family": "object",
+  "kind": "keytape",
+  "material": "plastic"
+ },
+ {
+  "id": "glasses",
+  "category": "object",
+  "name": {
+   "fr": "Lunettes de soleil",
+   "en": "Sunglasses"
+  },
+  "cut": {
+   "fr": "Verres miroir, deux branches imprimées",
+   "en": "Mirror lenses, two printed temples"
+  },
+  "family": "object",
+  "kind": "glasses",
+  "material": "plasticGloss"
+ },
+ {
+  "id": "usb",
+  "category": "object",
+  "name": {
+   "fr": "Clé USB pivotante",
+   "en": "Swivel USB stick"
+  },
+  "cut": {
+   "fr": "Capot aluminium, une face imprimée",
+   "en": "Aluminium cover, one printed face"
+  },
+  "family": "object",
+  "kind": "usb",
+  "material": "aluBrushed"
  }
 ]

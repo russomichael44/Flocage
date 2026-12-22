@@ -21,13 +21,14 @@ function placeBlock(items, P) {
 // `home` = place and size on the garment, kept while the artwork is on another kind of product.
 // layers on pieces the new product does not have; meta / prev = new and previous product, place = where new
 // artwork goes on the new product (PatternEditor.defaultPlacement)
+const rank = ({ from, back }) => (from.side === 'inside' ? 4 : from.piece === 'front' ? 0 : back ? 1 : 2);
 export function adaptLayers(layers, meta, prev, place) {
   const has = (id) => meta.pieces.some((p) => p.id === id);
   const groups = new Map();
   // artwork made on a mug or a cup: which face it is on
   const onBack = (f) => {
     const m = prev?.mainPlace, b = prev?.backPlace;
-    return !!(b && f.piece === b.piece && Math.abs(f.x - b.x) < Math.abs(f.x - m.x));
+    return !!(b && f.piece === b.piece && (m.piece !== b.piece || Math.abs(f.x - b.x) < Math.abs(f.x - m.x)));
   };
   // on a cup a straight logo is turned with its place on the unrolled cone (degrees)
   const lean = (f) => {
@@ -36,22 +37,38 @@ export function adaptLayers(layers, meta, prev, place) {
   };
   const add = (l, f) => {
     const back = f.piece === 'back' || onBack(f);
-    const from = { ...f, rot: (f.rot || 0) - lean(f) };
-    const k = f.piece + '|' + (l.side || 'outside') + '|' + back;
+    const from = { ...f, side: f.side || l.side || 'outside', rot: (f.rot || 0) - lean(f) };
+    const k = f.piece + '|' + from.side + '|' + back;
     if (!groups.has(k)) groups.set(k, []);
     groups.get(k).push({ l, from, back });
   };
   for (const l of layers) {
+    if (l.spare) { l.visible = true; delete l.spare; } // was hidden for want of room
     if (has(l.piece)) continue;
     if (meta.rigid) {
-      if (!prev?.rigid && !l.home) l.home = { piece: l.piece, x: l.x, y: l.y, w: l.w, h: l.h, rot: l.rot, wrap: !!l.wrap };
+      if (!prev?.rigid && !l.home) l.home = { piece: l.piece, x: l.x, y: l.y, w: l.w, h: l.h, rot: l.rot, wrap: !!l.wrap, side: l.side || 'outside' };
       add(l, l.home || { ...l });
     } else if (l.home && has(l.home.piece)) {
       Object.assign(l, l.home); delete l.home;
     } else if (l.home || prev?.rigid) add(l, l.home || { ...l });
     else { l.piece = meta.mainPlace?.piece || (has('front') ? 'front' : meta.pieces[0].id); l.x = 0; }
   }
-  for (const items of groups.values()) {
+  // an object has few print faces: the front (or the first artwork) takes the main one, the back the other one;
+  // anything left over is hidden, not stacked on top, and comes back with the garment
+  const taken = new Set();
+  const order = [...groups.values()].sort((p, q) => rank(p[0]) - rank(q[0]));
+  for (const items of order) {
+    if (meta.rigid) {
+      const side = meta.faces ? 'outside' : items[0].from.side, inside = side === 'inside';
+      const slot = inside ? 'inside' : items[0].back && meta.backPlace ? 'back' : 'main', full = taken.has(slot);
+      for (const { l } of items) {
+        l.side = side;
+        if (l.visible === false) continue;
+        taken.add(slot);
+        // no inside to print on: that artwork waits for a product that has one
+        if (full || (items[0].from.side === 'inside' && !inside)) { l.visible = false; l.spare = true; }
+      }
+    }
     const back = items[0].back && (meta.rigid ? meta.backPlace : !items[0].l.home && has('back') && { ...place, piece: 'back', x: 0 });
     placeBlock(items, back || (meta.rigid ? meta.mainPlace : { ...place, ...(meta.kind === 'cap' ? { w: 8.5, h: 5.5 } : {}) }));
   }

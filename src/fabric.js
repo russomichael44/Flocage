@@ -23,10 +23,17 @@ export const MATERIALS = {
   ceramicMatte: { tile: 1, normal: 0, rough: 0.62, sheen: 0, sheenRough: 1, cavity: 0, specular: 0.7, print: 0.5, rigid: true },
   plastic:      { tile: 1, normal: 0, rough: 0.36, sheen: 0, sheenRough: 1, cavity: 0, specular: 0.85, print: 0.28, rigid: true },
   plasticGloss: { tile: 1, normal: 0, rough: 0.16, sheen: 0, sheenRough: 1, cavity: 0, specular: 1, print: 0.14, rigid: true },
+  // aluminium under the print; the coloured parts of the object stay in satin plastic
+  aluBrushed:   { tile: 1, normal: 0, rough: 0.36, sheen: 0, sheenRough: 1, cavity: 0, specular: 1, print: 0.3, metal: true, brushed: true, rigid: true },
+  aluMatte:     { tile: 1, normal: 0, rough: 0.52, sheen: 0, sheenRough: 1, cavity: 0, specular: 1, print: 0.4, metal: true, brushed: false, rigid: true },
+  // coloured stainless steel (bottle): the metal takes the object colour, or a gloss or powder coat
+  metallic:     { tile: 1, normal: 0, rough: 0.3, sheen: 0, sheenRough: 1, cavity: 0, specular: 1, coat: 0.6, coatRough: 0.12, print: 0.3, metal: true, tinted: true, rigid: true },
+  lacquer:      { tile: 1, normal: 0, rough: 0.22, sheen: 0, sheenRough: 1, cavity: 0, specular: 1, coat: 1, coatRough: 0.05, print: 0.16, rigid: true },
+  powder:       { tile: 1, normal: 0, rough: 0.62, sheen: 0, sheenRough: 1, cavity: 0, specular: 0.8, print: 0.42, rigid: true },
 };
 export const CLOTHS = Object.keys(MATERIALS).filter((k) => !MATERIALS[k].rigid);
 // finishes offered for each rigid object (kind)
-export const FINISHES = { mug: ['ceramic', 'ceramicMatte'], cup: ['plastic', 'plasticGloss'] };
+export const FINISHES = { mug: ['ceramic', 'ceramicMatte'], cup: ['plastic', 'plasticGloss'], tape: ['plastic', 'plasticGloss'], keytape: ['plastic', 'plasticGloss'], glasses: ['plasticGloss', 'plastic'], usb: ['aluBrushed', 'aluMatte'], bottle: ['metallic', 'lacquer', 'powder'] };
 
 // woven structure: n warp yarns (vertical) × n weft yarns (horizontal) per tile; top(i, j) = warp over weft;
 // thick(i) / thickW(j) = relative yarn thickness (ripstop grid)

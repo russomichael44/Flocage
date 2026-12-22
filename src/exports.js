@@ -20,7 +20,7 @@ let logoImg = null;
 const logoImage = () => (logoImg ||= new Promise((res) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => res(null); im.src = LOGO_URL; }));
 const logoBytes = () => fetch(LOGO_URL).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null);
 const slug = (s) => String(s || 'flocage').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '').toLowerCase() || 'flocage';
-const projectSlug = (app) => slug(store.project.name || tr(app.entry?.name) || 'flocage');
+export const projectSlug = (app) => slug(store.project.name || tr(app.entry?.name) || 'flocage');
 // a size in the unit chosen in the app (mm, cm or in), from cm
 const UNIT_CM = { mm: 0.1, cm: 1, in: 2.54 };
 const size2 = (w, h) => {
@@ -92,13 +92,15 @@ export function placements(app) {
 
 // --------------------------------------------------------------------------------------------- photos (PDF)
 // views offered for the photos (angles: viewer3d.js VIEW_ANGLES)
+// the two views that show the printed faces (sunglasses: both sides)
+const mainViews = (app) => app.g.meta.views?.mock || ['front', 'back'];
 const PHOTO_VIEWS = ['front', 'threequarter', 'side', 'back', 'threequarterR', 'sideR'];
 // phones and small tablets: smaller pictures so the PDF fits in memory
 const isMobile = () => /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && Math.min(screen.width, screen.height) < 900);
 
 export function exportPhotos(app) {
   const viewer = app.viewer;
-  const o = { views: new Set(['front', 'back']), perPage: 2 };
+  const o = { views: new Set(mainViews(app)), perPage: 2 };
   let cancelled = false, busy = false;
   const m = modal(t('exportPhotos'), { wide: true, onClose: () => { cancelled = true; } });
   const go = h('button.btn.primary', {}, t('createPdf'));
@@ -281,7 +283,7 @@ export function exportMockup(app) {
     h('div.row', {}, h('label', {}, t('mockFormat')),
       seg([['pdf', t('fmtPdf')], ['svg', 'SVG']], o.fmt, (v) => { o.fmt = v; setFormat(); })),
     h('div.row', {}, h('label', {}, t('mockContent'))),
-    check(t('mockPattern'), 'pattern'), check(t('mockDims'), 'dims'), check(t('mockViews'), 'views'),
+    check(t('mockPattern'), 'pattern'), check(t('mockDims'), 'dims'), check(t(app.g.meta.faces ? 'mockViewsObject' : 'mockViews'), 'views'),
     h('div.row', {}, h('label', {}, t('mockFlock'))), list, help)));
   save.onclick = async () => {
     if (!svg || busy) return;
@@ -382,29 +384,34 @@ const nsDecls = (txt) => [...new Set((String(txt || '').match(/<svg[^>]*>/i)?.[0
 // The layout, in cm from the top left corner (y down). The pieces sit as on the pattern screen.
 function mockupModel(app, o) {
   const E = app.editor;
-  const M = 3;
+  const M = 3, small = app.g.meta.small; // small print faces: smaller writing, larger 3D views
   const sheetW = E.sheet.w, sheetH = E.sheet.h;
   const S = (pc, x, y) => [M + pc.ox + (x - pc.bbox[0]), M + pc.oy + (pc.bbox[3] - y)];
   const outline = (pc) => pc.outline.map(([x, y]) => S(pc, x, y));
+  const holes = (pc) => (pc.holes || []).map((q) => q.map(([x, y]) => S(pc, x, y)));
   const fab = store.project.fabric;
   const cloth = fab.mode === 'gradient' ? fab.stops.slice().sort((a, b) => a.pos - b.pos)[0].color : fab.color;
   const name = store.project.name || t('untitled');
   // 3D views on the right of the pattern, as tall as the pattern sheet
-  let views = null, viewsW = 0;
+  const leftW = small ? Math.max(sheetW, 11) : sheetW; // room for the 100 mm reference
+  let views = null, viewsW = 0, viewsH = 0;
   if (o.views) {
-    const shots = app.viewer.renderViews(['front', 'back'], 700, 840);
-    const vh = Math.min(sheetH, 70), vw = (vh * 700) / 840;
-    const x0 = M + sheetW + 4;
+    const names = mainViews(app), shots = app.viewer.renderViews(names, 700, 840);
+    viewsH = small ? 14 : Math.min(sheetH, 70);
+    const vh = viewsH, vw = (vh * 700) / 840;
+    const x0 = M + leftW + 4;
     viewsW = 4 + vw * 2 + 2;
-    views = shots.map((c, i) => ({ c, x: x0 + i * (vw + 2), y: M, w: vw, h: vh, label: t(i ? 'views.back' : 'views.front') }));
+    views = shots.map((c, i) => ({ c, x: x0 + i * (vw + 2), y: M, w: vw, h: vh, label: t('views.' + names[i]) }));
   }
-  const W = M * 2 + sheetW + viewsW, H = M * 2 + sheetH + 3;
+  const bodyH = small ? Math.max(sheetH, viewsH + 1.4) : sheetH;
+  const W = M * 2 + leftW + viewsW, H = M * 2 + bodyH + 3;
   // pattern pieces: cutting guides in the fabric colour, with their names and sizes on two lines, smaller on
   // narrow pieces (cap panels) so neighbours do not overlap
   const pieces = !o.pattern ? [] : E.pieces.map((pc) => {
     const label = E.pieceLabel(pc), size = size2(pc.w, pc.h);
-    const fs = Math.max(0.5, Math.min(1.05, (pc.w + 4) / (0.56 * Math.max(label.length, size.length))));
-    return { id: pc.id, pts: outline(pc), fill: fab.trims && isTrim(app.g.meta, pc, false) ? fab.trimColor : cloth, label, size, fs, cx: M + pc.ox + pc.w / 2, y0: M + pc.oy + pc.h + 1.2 + fs };
+    const fs = small ? 0.42 : Math.max(0.5, Math.min(1.05, (pc.w + 4) / (0.56 * Math.max(label.length, size.length))));
+    const gap = small ? (o.dims ? 0.7 : 0.25) : 1.2;
+    return { id: pc.id, pts: outline(pc), holes: holes(pc), fill: pc.color ? pc.color : fab.trims && isTrim(app.g.meta, pc, false) ? fab.trimColor : cloth, label, size, fs, cx: M + pc.ox + pc.w / 2, y0: M + pc.oy + pc.h + gap + fs };
   });
   // flock: one group per placement, each artwork at its place on the piece; artwork running over a seam is
   // cut at the edge of each piece, everything else stays whole
@@ -420,13 +427,13 @@ function mockupModel(app, o) {
     groups.push({ name: t('mockFlockId') + ' ' + pl.name + (pl.side === 'inside' ? ' ' + t('inside') : ''), items });
     if (o.dims) {
       const pts = pl.box.map(([x, y]) => S(pc, x, y));
-      dims.push({ d: 'M' + pts.map(([x, y]) => `${nn(x)} ${nn(y)}`).join('L') + 'Z', x: (pts[0][0] + pts[2][0]) / 2, y: Math.max(...pts.map((p) => p[1])) + 1.3, text: size2(pl.w, pl.h) });
+      dims.push({ d: 'M' + pts.map(([x, y]) => `${nn(x)} ${nn(y)}`).join('L') + 'Z', x: (pts[0][0] + pts[2][0]) / 2, y: small ? M + pc.oy + pc.h + 0.5 : Math.max(...pts.map((p) => p[1])) + 1.3, fs: small ? 0.42 : 0.9, text: size2(pl.w, pl.h) });
     }
   }
   return {
     W, H, name, pieces, views, groups, dims,
     // 100 mm reference: measured in Illustrator or Photoshop it must read 100 mm (the file opened at 1:1)
-    ref: { x: M, y: M + sheetH + 1.2 },
+    ref: { x: M, y: M + bodyH + 1.2, fs: small ? 0.55 : 0.8 },
     info: { x: M, y: M - 1.2, text: `${name} · ${tr(app.entry.name)} · ${t('mockScale')}` },
   };
 }
@@ -461,7 +468,7 @@ export async function mockupSvg(app, o) {
     patternG = `<g id="${ident(t('mockPatternId'))}">`;
     for (const p of md.pieces) {
       const cx = nn(p.cx);
-      patternG += `<g id="${ident(p.label)}"><path d="${pathOf(p.pts)}" fill="${p.fill}" stroke="#4d4d4d" stroke-width="0.04"/>`
+      patternG += `<g id="${ident(p.label)}"><path d="${[p.pts, ...p.holes].map(pathOf).join('')}" fill="${p.fill}" stroke="#4d4d4d" stroke-width="0.04"/>`
         + `<text ${font} font-size="${nn(p.fs)}" text-anchor="middle" fill="#666666"><tspan x="${cx}" y="${nn(p.y0)}">${esc(p.label)}</tspan><tspan x="${cx}" y="${nn(p.y0 + p.fs * 1.2)}">${p.size}</tspan></text></g>`;
     }
     patternG += '</g>';
@@ -483,10 +490,10 @@ export async function mockupSvg(app, o) {
     flockG += `<g id="${ident(g.name)}">${body}</g>`;
   }
   const dimsG = md.dims.map((d) => `<path d="${d.d}" fill="none" stroke="#e0457b" stroke-width="0.04" stroke-dasharray="0.3 0.2"/>`
-    + `<text x="${nn(d.x)}" y="${nn(d.y)}" ${font} font-size="0.9" text-anchor="middle" fill="#e0457b">${d.text}</text>`).join('');
+    + `<text x="${nn(d.x)}" y="${nn(d.y)}" ${font} font-size="${d.fs}" text-anchor="middle" fill="#e0457b">${d.text}</text>`).join('');
   const { x: rx, y: ry } = md.ref;
   const ref = `<g id="${ident(t('mockRefId'))}"><rect x="${nn(rx)}" y="${nn(ry)}" width="10" height="0.35" fill="#111111"/>`
-    + `<text x="${nn(rx)}" y="${nn(ry + 1.4)}" ${font} font-size="0.8" fill="#333333">${esc(t('mockRef'))}</text></g>`;
+    + `<text x="${nn(rx)}" y="${nn(ry + 1.4)}" ${font} font-size="${md.ref.fs}" fill="#333333">${esc(t('mockRef'))}</text></g>`;
   const info = `<g id="${ident('Infos')}"><text x="${nn(md.info.x)}" y="${nn(md.info.y)}" ${font} font-size="1.2" fill="#333333">${esc(md.info.text)}</text></g>`;
   return `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"${[...ns.values()].join('')} version="1.1" width="${nn(md.W * PT)}" height="${nn(md.H * PT)}" viewBox="0 0 ${nn(md.W * PT)} ${nn(md.H * PT)}">
@@ -561,14 +568,14 @@ export async function mockupPdf(app, o) {
 
   text(md.info.text, md.info.x, md.info.y, 1.2, hexRgb('#333333'));
   for (const p of md.pieces) {
-    shape(pathOf(p.pts), { color: hexRgb(p.fill), borderColor: hexRgb('#4d4d4d'), borderWidth: 0.04 });
+    shape([p.pts, ...p.holes].map(pathOf).join(''), { color: hexRgb(p.fill), borderColor: hexRgb('#4d4d4d'), borderWidth: 0.04 });
     text(p.label, p.cx, p.y0, p.fs, grey, true);
     text(p.size, p.cx, p.y0 + p.fs * 1.2, p.fs, grey, true);
   }
   const pink = hexRgb('#e0457b');
   for (const d of md.dims) {
     shape(d.d, { borderColor: pink, borderWidth: 0.04, borderDashArray: [0.3, 0.2] });
-    text(d.text, d.x, d.y, 0.9, pink, true);
+    text(d.text, d.x, d.y, d.fs, pink, true);
   }
 
   // artwork
@@ -656,7 +663,7 @@ export async function mockupPdf(app, o) {
     text(v.label, v.x + v.w / 2, v.y + v.h + 1.6, 1.1, grey, true);
   }
   shape(`M${nn(md.ref.x)} ${nn(md.ref.y)}h10v0.35h-10Z`, { color: hexRgb('#111111') });
-  text(t('mockRef'), md.ref.x, md.ref.y + 1.4, 0.8, hexRgb('#333333'));
+  text(t('mockRef'), md.ref.x, md.ref.y + 1.4, md.ref.fs, hexRgb('#333333'));
   return pdf.save();
 }
 
@@ -726,7 +733,9 @@ async function recordTurntable(viewer, W, H, dur, onProgress, isCancelled) {
   const gw = Math.max(b.max[0] - b.min[0], b.max[2] - b.min[2], viewer.meta.rigid ? viewer.turnWidth(b) : 0);
   // (an object on a table is seen from above: its near edge comes closer to the camera)
   const d = Math.max((gh * 0.6) / Math.tan(fov), (gw * 0.6) / (Math.tan(fov) * cam.aspect)) * (viewer.meta.rigid ? 1.12 : 1);
-  cam.position.set(target.x, target.y + d * (viewer.meta.rigid ? viewer.framing.el : 0.04), target.z + d);
+  const near = viewer.fitPoints ? viewer.fitDistance(cam.fov, cam.aspect, 0.88) : 0; // objects made of parts: measured on the object
+  if (near) cam.position.set(target.x, target.y + near * viewer.framing.el, target.z + near);
+  else cam.position.set(target.x, target.y + d * (viewer.meta.rigid ? viewer.framing.el : 0.04), target.z + d);
   cam.lookAt(target);
   cam.updateProjectionMatrix();
   // the prefiltered studio light belongs to the graphics context of the preview: this renderer needs its own, or the

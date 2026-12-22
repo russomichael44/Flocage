@@ -187,7 +187,9 @@ textarea.input, input.input { width: 100%; background: var(--panel2); border: 1p
 .modal-b { padding: 18px 20px; overflow: auto; flex: 1; }
 .modal-f { padding: 14px 20px; border-top: 1px solid var(--line); display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
 .models { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
-.model-card { border: 2px solid var(--line); border-radius: 12px; overflow: hidden; cursor: pointer; background: var(--panel2); padding: 0; text-align: left; }
+.seg.cats { display: flex; max-width: 340px; margin: 0 auto 16px; }
+.seg.cats button { flex: 1; height: 38px; font-size: 14px; justify-content: center; }
+.model-card { border: 2px solid var(--line); border-radius: 12px; overflow: hidden; cursor: pointer; background: var(--panel2); padding: 0; text-align: left; display: flex; flex-direction: column; }
 .model-card.on { border-color: var(--accent2); }
 .model-card img, .model-card .ph { width: 100%; aspect-ratio: 0.9; object-fit: cover; display: block; background: #e9e8e4; }
 .model-card div { padding: 8px 10px 10px; line-height: 1.3; }

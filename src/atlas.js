@@ -3,6 +3,7 @@
 import { toAtlas } from './garment.js';
 import { renderLayer, gradientFill } from './layers.js';
 import { MATERIALS } from './fabric.js';
+import { shade, luminance, gradientAt, gradientStops, brushedSheet, SHEET } from './colour.js';
 
 export function piecePath(ctx, L, pi, outline) {
   ctx.beginPath();
@@ -35,6 +36,7 @@ export const hasTrims = (meta) => meta.pieces.some((pc) => isTrim(meta, pc, fals
 export function fabricStyle(ctx, L, g, pi, fabric, inside, trim) {
   const meta = g.meta;
   const pc = meta.pieces[pi];
+  if (pc.color) return pc.color; // a print face with its own colour (metal, black shell)
   let col = fabric.color;
   // the back of a cloth is a little darker, a glaze or a dyed plastic is the same on both sides
   const dim = inside && !meta.rigid ? 0.86 : 1;
@@ -52,51 +54,9 @@ export function fabricStyle(ctx, L, g, pi, fabric, inside, trim) {
   const P0 = [X0 - (t0 * tx) / g2, Y0 - (t0 * ty) / g2];
   const P1 = [P0[0] + tx / g2, P0[1] + ty / g2];
   const gr = ctx.createLinearGradient(P0[0], P0[1], P1[0], P1[1]);
-  const stops = fabric.stops.slice().sort((p, q) => p.pos - q.pos);
-  // smooth blends: a few intermediate stops with eased mixing (the diamond handle = blend sharpness)
-  for (let i = 0; i < stops.length; i++) {
-    gr.addColorStop(Math.min(1, Math.max(0, stops[i].pos)), shade(stops[i].color, dim));
-    if (i < stops.length - 1) {
-      const A = stops[i], B = stops[i + 1];
-      const sharp = A.sharp ?? 0.5;
-      for (let k = 1; k < 6; k++) {
-        const u = k / 6;
-        const e = ease(u, sharp);
-        gr.addColorStop(Math.min(1, Math.max(0, A.pos + (B.pos - A.pos) * u)), shade(mix(A.color, B.color, e), dim));
-      }
-    }
-  }
+  for (const [p, c] of gradientStops(fabric.stops)) gr.addColorStop(p, shade(c, dim));
   return gr;
 }
-
-// colour of the garment-wide gradient at t (0 = top, 1 = bottom)
-export function gradientAt(list, t) {
-  const stops = list.slice().sort((p, q) => p.pos - q.pos);
-  if (t <= stops[0].pos) return stops[0].color;
-  for (let i = 0; i < stops.length - 1; i++) {
-    const A = stops[i], B = stops[i + 1];
-    if (t <= B.pos) return mix(A.color, B.color, ease((t - A.pos) / (B.pos - A.pos || 1), A.sharp ?? 0.5));
-  }
-  return stops[stops.length - 1].color;
-}
-
-function ease(u, sharp) {
-  // sharp 0 → linear, 1 → step
-  const k = 1 + sharp * 9;
-  const a = Math.pow(u, k), b = Math.pow(1 - u, k);
-  return a / (a + b);
-}
-
-export function hexToRgb(h) {
-  h = h.replace('#', '');
-  if (h.length === 3) h = h.split('').map((c) => c + c).join('');
-  const n = parseInt(h, 16);
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-}
-export const rgbToHex = (r, g, b) => '#' + [r, g, b].map((v) => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0')).join('');
-export function mix(a, b, t) { const A = hexToRgb(a), B = hexToRgb(b); return rgbToHex(A[0] + (B[0] - A[0]) * t, A[1] + (B[1] - A[1]) * t, A[2] + (B[2] - A[2]) * t); }
-export function shade(h, f) { const [r, g, b] = hexToRgb(h); return rgbToHex(r * f, g * f, b * f); }
-export function luminance(h) { const [r, g, b] = hexToRgb(h); return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255; }
 
 function offsetPolyline(pts, d) {
   // inward offset (pieces are CCW: inward = left normal)
@@ -368,8 +328,8 @@ export class AtlasPainter {
     this.baseKey = {};
   }
 
-  paintBase(g, L, fabric, side) {
-    const key = JSON.stringify([g.id, L.size, fabric]);
+  paintBase(g, L, fabric, side, brushed = true) {
+    const key = JSON.stringify([g.id, L.size, fabric, brushed]);
     if (this.baseKey[side] === key) return;
     this.baseKey[side] = key;
     const inside = side === 'inside';
@@ -386,6 +346,12 @@ export class AtlasPainter {
       w.fill();
       w.lineWidth = 2.2 * L.scale; w.lineJoin = 'round';
       w.stroke(); // dilation into the padding: no seams at atlas borders
+      if (pc.metal && brushed) {
+        const r = L.rects[pi], k = L.scale, [tx, ty] = pc.sheet, [sw, sh] = SHEET;
+        w.save(); piecePath(w, L, pi, pc.outline); w.clip();
+        w.drawImage(brushedSheet(), r.x + (-sw / 2 - tx - pc.bbox[0]) * k, r.y + (pc.bbox[3] + ty - sh) * k, sw * k, sh * k);
+        w.restore();
+      }
       drawConstruction(w, L, g, pi, fabric.trims && pc.material === 'rib' ? fabric.trimColor : fabric.color, inside);
     });
     w.setTransform(1, 0, 0, 1, 0, 0);
@@ -394,7 +360,7 @@ export class AtlasPainter {
   // during a drag: redraws only `rect` (atlas units) of one side; returns the area in canvas pixels [x, y, w, h]
   paintRegion(g, L, project, side, rect) {
     const { fabric, appearance } = project;
-    this.paintBase(g, L, fabric, side);
+    this.paintBase(g, L, fabric, side, MATERIALS[appearance.material]?.brushed);
     const inside = side === 'inside';
     const cv = inside ? this.inside : this.outside;
     const k = cv.width / this.size;
@@ -420,7 +386,7 @@ export class AtlasPainter {
     const layers = project.layers.filter((l) => l.visible !== false);
     const filter = appearance.brightness !== 1 || appearance.contrast !== 1 ? `brightness(${appearance.brightness}) contrast(${appearance.contrast})` : 'none';
     for (const side of sides) {
-      this.paintBase(g, L, fabric, side);
+      this.paintBase(g, L, fabric, side, MATERIALS[appearance.material]?.brushed);
       const inside = side === 'inside';
       const dst = (inside ? this.inside : this.outside).getContext('2d');
       const k = (inside ? this.inside.width : this.size) / this.size;
@@ -440,7 +406,7 @@ export class AtlasPainter {
     const m = MATERIALS[appearance.material] || MATERIALS.cotton;
     const fr = Math.round(m.rough * 255);
     R.setTransform(1, 0, 0, 1, 0, 0);
-    R.fillStyle = `rgb(${fr},${fr},${fr})`;
+    R.fillStyle = `rgb(${fr},${fr},${m.metal ? 255 : fr})`; // green = roughness, blue = metal (not under a print)
     R.fillRect(0, 0, this.rough.width, this.rough.height);
     const tmp = this.tmp.getContext('2d');
     tmp.setTransform(1, 0, 0, 1, 0, 0);
@@ -452,7 +418,7 @@ export class AtlasPainter {
     tmp.setTransform(1, 0, 0, 1, 0, 0);
     tmp.globalCompositeOperation = 'source-in';
     const pr = Math.round((m.print ?? 0.58) * 255);
-    tmp.fillStyle = `rgb(${pr},${pr},${pr})`;
+    tmp.fillStyle = `rgb(${pr},${pr},${m.metal ? 0 : pr})`;
     tmp.fillRect(0, 0, this.tmp.width, this.tmp.height);
     tmp.globalCompositeOperation = 'source-over';
     R.drawImage(this.tmp, 0, 0);

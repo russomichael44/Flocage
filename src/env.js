@@ -10,10 +10,16 @@ const PANELS = [
   { c: [4, 6, -24], w: 10, h: 16, I: 2.2, soft: 3 },     // rim behind
   { c: [-22, 4, -8], w: 6, h: 18, I: 1.4, soft: 2 },     // kicker left
 ];
+// metal and mirror lenses show the room itself: light cards low in front, as on a product photo table
+const TABLE_CARDS = [
+  { c: [0, -5, 20], w: 20, h: 17, I: 0.95, soft: 8 },
+  { c: [20, -4, 1], w: 24, h: 16, I: 0.72, soft: 9 },
+  { c: [-20, -4, 1], w: 24, h: 16, I: 0.72, soft: 9 },
+];
 
-export function makeStudioEquirect(W = 1024, H = 512) {
+export function makeStudioEquirect(table = false, W = 1024, H = 512) {
   const data = new Uint16Array(W * H * 4);
-  const panels = PANELS.map((p) => {
+  const panels = [...PANELS, ...(table ? TABLE_CARDS : [])].map((p) => {
     const c = new THREE.Vector3(...p.c);
     const n = c.clone().normalize().negate();
     const right = new THREE.Vector3(0, 1, 0).cross(n).normalize();

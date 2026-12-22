@@ -16,7 +16,7 @@ export const DRINKWARE = [
 
 // ------------------------------------------------------------------------------------------------- profile tools
 // polyline [r, y] with rounded corners: radii[i] rounds the corner at points[i]; step = longest straight step
-function roundedPath(points, radii, step, arcStep = 0.12) {
+export function roundedPath(points, radii, step, arcStep = 0.12) {
   const out = [points[0]];
   const line = (b) => {
     const a = out[out.length - 1], d = Math.hypot(b[0] - a[0], b[1] - a[1]);

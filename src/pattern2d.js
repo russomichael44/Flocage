@@ -1,7 +1,8 @@
 // Sewing pattern editor: real-size pieces with rulers, artwork placement (move / scale / rotate / snap).
 import { store } from './state.js';
 import { renderLayer } from './layers.js';
-import { shade, luminance, mix, layerInstances, isTrim, gradientAt } from './atlas.js';
+import { layerInstances, isTrim } from './atlas.js';
+import { shade, luminance, mix, gradientAt } from './colour.js';
 import { t, tr, getLang } from './i18n.js';
 
 const UNIT = { mm: 0.1, cm: 1, in: 2.54 };
@@ -48,7 +49,7 @@ export class PatternEditor {
       P.filter((p) => ['front', 'sideN', 'sideP', 'back'].includes(p.id)).sort((a, b) => ['front', 'sideN', 'sideP', 'back'].indexOf(a.id) - ['front', 'sideN', 'sideP', 'back'].indexOf(b.id)),
       P.filter((p) => !p.id.startsWith('sleeve') && p.material !== 'rib' && !['front', 'sideN', 'sideP', 'back'].includes(p.id)),
     ].filter((r) => r.length);
-    const gap = meta.rigid ? 3 : 8, labelGap = meta.rigid ? 2.5 : meta.layout ? 10 : 7;
+    const gap = meta.gap ? meta.gap[0] : meta.rigid ? 3 : 8, labelGap = meta.gap ? meta.gap[1] : meta.rigid ? 2.5 : meta.layout ? 10 : 7;
     const rowW = rows.map((r) => r.reduce((s, p) => s + p.w, 0) + gap * (r.length - 1));
     const W = Math.max(...rowW);
     let y = 0;
@@ -121,6 +122,12 @@ export class PatternEditor {
     const inside = this.side === 'inside';
     const meta = this.meta;
     const dim = inside && !meta.rigid ? 0.86 : 1;
+    if (pc.metal) {
+      const at = (y) => this.toScreen(...this.toSheet(pc, 0, y))[1] * this.dpr, m = ctx.createLinearGradient(0, at(pc.bbox[3]), 0, at(pc.bbox[1]));
+      [[0, '#d9dcdf'], [0.35, '#c6c9cd'], [0.6, '#d0d3d7'], [1, '#b7bbc0']].forEach(([p, c]) => m.addColorStop(p, c));
+      return m;
+    }
+    if (pc.color) return pc.color;
     if (f.trims && isTrim(meta, pc, inside)) return shade(f.trimColor, dim);
     if (f.mode !== 'gradient') return shade(f.color, dim);
     const ymin = meta.bounds.min[1], ymax = meta.bounds.max[1];
@@ -141,11 +148,14 @@ export class PatternEditor {
   piecePath(ctx, pc) {
     const d = this.dpr;
     ctx.beginPath();
-    pc.outline.forEach(([x, y], k) => {
-      const [sx, sy] = this.toScreen(...this.toSheet(pc, x, y));
-      k ? ctx.lineTo(sx * d, sy * d) : ctx.moveTo(sx * d, sy * d);
-    });
-    ctx.closePath();
+    // holes turn the other way round, so they stay empty when the piece is filled
+    for (const loop of [pc.outline, ...(pc.holes || [])]) {
+      loop.forEach(([x, y], k) => {
+        const [sx, sy] = this.toScreen(...this.toSheet(pc, x, y));
+        k ? ctx.lineTo(sx * d, sy * d) : ctx.moveTo(sx * d, sy * d);
+      });
+      ctx.closePath();
+    }
   }
 
   draw() {
@@ -248,7 +258,8 @@ export class PatternEditor {
       const extra = (lines.length - 1) * fs * 1.15;
       top.fillStyle = css.getPropertyValue('--muted') || '#8d969d';
       top.font = `400 ${fs * 0.86 * d}px Inter, sans-serif`;
-      const dims = `${fmt(pc.w, unit, 0)} × ${fmt(pc.h, unit, 0)} ${unit}`;
+      const dec = this.meta.small && unit === 'cm' ? 1 : 0; // small faces: to the millimetre
+      const dims = `${fmt(pc.w, unit, dec)} × ${fmt(pc.h, unit, dec)} ${unit}`;
       const dimsFull = this.meta.rigid ? dims : `${dims} · ${tr({ fr: 'coupe 1', en: 'cut 1' })}`;
       top.fillText(top.measureText(dimsFull).width > room ? dims : dimsFull, lx * d, (ly + fs * 2.1 + 8 + extra) * d);
     }

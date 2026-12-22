@@ -3,6 +3,7 @@ import { SIZES, buildTop, placeTop, collarCoords } from './patterns.mjs';
 import { BODIES, buildSDF, mannequinInside, hangerCurve, hangerInside, unionInside, slabInside } from './body.mjs';
 import { assemble, simulate } from './cloth.mjs';
 import { weldGroups, snapWelds, smoothCopy, vertexNormals, bakeAO, freeEdges, writeGarment } from './export.mjs';
+import { OBJECTS, buildObject } from './objects.mjs';
 import { DRINKWARE, buildDrinkware } from './drinkware.mjs';
 import { densify, distToPoly, pointInPoly, C } from './geom2d.mjs';
 import { VEST, buildVest, placeVest, mergeVestFront, quiltLines, puffAmount, TOTE, buildTote, placeTote, toteInside, CAP, buildCap, placeCap, capDome } from './products.mjs';
@@ -509,9 +510,10 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
   const wanted = (g) => !only.length || only.includes(g.id);
   for (const def of GARMENTS.filter(wanted)) await buildGarment(def, h);
   for (const def of DRINKWARE.filter(wanted)) buildDrinkware(def, OUT, opt.fast ? { rays: 32 } : {});
+  for (const def of OBJECTS.filter(wanted)) buildObject(def, OUT, opt.fast ? { rays: 32 } : {});
   if (!only.length || opt.catalog) {
     const fs = await import('node:fs');
-    const cat = [...GARMENTS, ...DRINKWARE].map((g) => ({ id: g.id, name: g.name, cut: g.cut, family: g.family, kind: g.kind, material: g.material }));
+    const cat = [...GARMENTS, ...DRINKWARE, ...OBJECTS].map((g) => ({ id: g.id, category: GARMENTS.includes(g) ? 'textile' : 'object', name: g.name, cut: g.cut, family: g.family, kind: g.kind, material: g.material }));
     fs.writeFileSync(path.join(OUT, 'catalog.json'), JSON.stringify(cat, null, 1));
   }
 }

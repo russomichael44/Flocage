@@ -1,4 +1,4 @@
-import { defineConfig } from 'vite';
+import { defineConfig, build } from 'vite';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -28,9 +28,27 @@ function pdfjsResources() {
   };
 }
 
+// the viewer put inside every exported "3D file" (src/share/viewer.js), bundled into one script given as text
+function shareViewer() {
+  const id = 'virtual:share-viewer';
+  return {
+    name: 'share-viewer',
+    resolveId: (s) => (s === id ? '\0' + id : null),
+    async load(s) {
+      if (s !== '\0' + id) return null;
+      const r = await build({
+        configFile: false, logLevel: 'error', publicDir: false, base: './',
+        build: { write: false, target: 'es2020', minify: true, modulePreload: false, rollupOptions: { input: path.resolve('src/share/viewer.js'), output: { format: 'iife' } } },
+      });
+      const chunk = (Array.isArray(r) ? r[0] : r).output.find((o) => o.type === 'chunk');
+      return `export default ${JSON.stringify(chunk.code)};`;
+    },
+  };
+}
+
 export default defineConfig({
   base: './',
-  plugins: [pdfjsResources()],
+  plugins: [pdfjsResources(), shareViewer()],
   publicDir: 'public',
   build: {
     outDir: 'dist',

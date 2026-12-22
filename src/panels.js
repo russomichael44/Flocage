@@ -174,7 +174,7 @@ export class Panels {
         thumb.style.background = luminanceOfLayer(l) > 0.7 ? '#3a3f44' : '#fff';
       } catch { /* not ready */ }
       const pc = app.g?.meta.pieces.find((p) => p.id === l.piece);
-      const sub = `${pc ? app.editor.pieceLabel(pc) : ''} · ${t(l.side === 'inside' ? 'inside' : 'outside')} · ${fmt(l.w, store.project.units)}×${fmt(l.h, store.project.units)} ${store.project.units}`;
+      const sub = `${pc ? app.editor.pieceLabel(pc) : ''}${app.g?.meta.faces ? '' : ' · ' + t(l.side === 'inside' ? 'inside' : 'outside')} · ${fmt(l.w, store.project.units)}×${fmt(l.h, store.project.units)} ${store.project.units}`;
       const eye = h('button.ib', { title: t('preview') }, icon(l.visible === false ? I.eyeOff : I.eye, 16));
       eye.addEventListener('click', (e) => { e.stopPropagation(); store.checkpoint(); l.visible = l.visible === false; store.emit({ layers: true }); });
       const lock = h('button.ib', {}, icon(l.locked ? I.lock : I.unlock, 16));
@@ -237,7 +237,12 @@ export class Panels {
     };
     const pieces = app.g.meta.pieces;
     const pieceSel = h('select.select', {}, pieces.map((p) => h('option', { value: p.id, selected: p.id === l.piece }, app.editor.pieceLabel(p))));
-    pieceSel.addEventListener('change', () => edit(() => { l.piece = pieceSel.value; l.x = 0; const pc = pieces.find((p) => p.id === l.piece); l.y = Math.min(l.y, (pc.bbox[3] - pc.bbox[1]) * 0.5); }));
+    pieceSel.addEventListener('change', () => edit(() => {
+      l.piece = pieceSel.value;
+      const area = app.g.meta.places?.[l.piece];
+      if (area) { l.x = area.x; l.y = area.y; return; } // print area of that face
+      l.x = 0; const pc = pieces.find((p) => p.id === l.piece); l.y = Math.min(l.y, (pc.bbox[3] - pc.bbox[1]) * 0.5);
+    }));
     const sideSeg = seg([['outside', t('outside')], ['inside', t('inside')]], l.side || 'outside', (v) => { edit(() => { l.side = v; }); app.setSide(v); });
     const act = (ic, label, fn) => { const b = h('button.chip', {}, icon(ic, 15), label); b.addEventListener('click', fn); return b; };
     const actions = h('div.chips', { style: { marginTop: '10px' } },
@@ -257,9 +262,9 @@ export class Panels {
       toggle(t('lockRatio'), l.lockRatio !== false, (v) => { l.lockRatio = v; }),
       h('div.grid2', {}, fr, h('div')),
       slider(t('opacity'), l.opacity ?? 1, { onChange: (p) => { if (p === 'start') startEdit(); else endEdit(); }, onInput: (v) => liveEdit(() => { l.opacity = v; }), fmt: (v) => Math.round(v * 100) + '%' }),
-      h('div.row', {}, h('label', {}, t('outside') + ' / ' + t('inside')), sideSeg),
-      h('div.row', {}, pieceSel),
-      toggle(t(app.g.meta.rigid ? 'wrapAround' : 'wrap'), !!l.wrap, (v) => edit(() => { l.wrap = v; })),
+      ...(app.g.meta.faces ? [] : [h('div.row', {}, h('label', {}, t('outside') + ' / ' + t('inside')), sideSeg)]),
+      ...(pieces.length > 1 ? [h('div.row', {}, pieceSel)] : []),
+      ...(app.g.meta.rigid && !app.g.meta.seams.length ? [] : [toggle(t(app.g.meta.rigid ? 'wrapAround' : 'wrap'), !!l.wrap, (v) => edit(() => { l.wrap = v; }))]),
       actions,
     ];
     if (l.type === 'image') parts.push(this.imageTools(l, edit, startEdit, liveEdit, endEdit));

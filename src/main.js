@@ -8,11 +8,12 @@ import { Viewer3D } from './viewer3d.js';
 import { PatternEditor } from './pattern2d.js';
 import { Panels } from './panels.js';
 import { Tools } from './tools.js';
-import { h, modal, toast, initTips, confirmBox, icon, I } from './ui.js';
+import { h, modal, seg, toast, initTips, confirmBox, icon, I } from './ui.js';
 import { ensureImages, layerFromFile, fileDataUrl, newTextLayer, newShapeLayer, invalidateLayer, imageReady, loadAssetImage, migrateTextLayer } from './layers.js';
 import { listProjects, getProject, putProject, deleteProject } from './projects.js';
 import { saveBlob } from './platform.js';
-import { exportVideo, exportPhotos, exportMockup } from './exports.js';
+import { exportVideo, exportPhotos, exportMockup, projectSlug } from './exports.js';
+import { exportModel } from './export3d.js';
 import { isPdf, pdfToPng } from './pdfimport.js';
 import { loadOutlines } from './outlines.js';
 import { adaptLayers } from './placement.js';
@@ -48,11 +49,15 @@ function updateTitles() {
   $('#mpName').textContent = tr(app.entry.name);
   $('#mpCut').textContent = tr(app.entry.cut);
   const n = app.g?.meta.pieces.length || 0;
-  $('#pieceCount').textContent = `${n} ${t('pieces')}`;
+  $('#pieceCount').textContent = `${n} ${t(n > 1 ? 'pieces' : 'piece')}`;
   // a mug has a print template, not a sewing pattern
   const rigid = !!app.g?.meta.rigid;
   document.querySelector('[data-i=sewingPattern]').textContent = t(rigid ? 'printTemplate' : 'sewingPattern');
   document.querySelectorAll('[data-i=viewPattern]').forEach((el) => { el.textContent = t(rigid ? 'viewTemplate' : 'viewPattern'); });
+  // an object with print faces only has no inside; its view buttons show those faces
+  const meta = app.g?.meta, cams = meta?.views?.buttons || ['front', 'back', 'side'];
+  $('#sideSeg').style.display = meta?.faces ? 'none' : '';
+  document.querySelectorAll('#camSeg button').forEach((b, i) => { b.dataset.cam = cams[i]; b.textContent = meta?.views?.labels?.[cams[i]] ? tr(meta.views.labels[cams[i]]) : t(cams[i]); });
   document.title = `${store.project.name ? store.project.name + ' · ' : ''}Flocage Studio`;
 }
 
@@ -71,6 +76,7 @@ async function setGarment(id, { keepView = false } = {}) {
     app.viewer.setGarment(app.geom, g.meta);
     app.editor.setGarment(g.meta);
     // artwork on pieces this product does not have goes to its main print area
+    if (g.meta.faces) app.setSide('outside');
     adaptLayers(store.project.layers, g.meta, prev, app.editor.defaultPlacement());
     applyAppearance();
     applyScene();
@@ -214,8 +220,9 @@ app.addImages = async (files, at) => {
     l.w *= k; l.h *= k;
     const hMax = pl.h || (kind === 'cap' ? 5.5 : ph * 0.7);
     if (l.h > hMax) { const k2 = hMax / l.h; l.w *= k2; l.h *= k2; }
-    l.x = (pl.x || 0) + i * 2;
-    l.y = at || pl.fixedY ? pl.y + i * 2 : Math.max(pl.y, l.h / 2 + (pl.piece === 'front' ? 9 : 6)) + i * 2;
+    const step = i * (app.g.meta.small ? 0.25 : 2); // several files at once: side by side, not on top
+    l.x = (pl.x || 0) + step;
+    l.y = at || pl.fixedY ? pl.y + step : Math.max(pl.y, l.h / 2 + (pl.piece === 'front' ? 9 : 6)) + i * 2;
     if (pl.wrap && !at) l.wrap = true;
     addLayer(l);
   }
@@ -226,7 +233,7 @@ app.addText = async () => {
   const l = newTextLayer({ piece: pl.piece, side: app.editor.side, text: 'FLOCAGE', font: 'Anton' });
   if (pl.wrap) l.wrap = true;
   fitSmall(l, pl);
-  const lum = parseInt(store.project.fabric.color.slice(1), 16);
+  const lum = parseInt((app.g.meta.pieces.find((p) => p.id === pl.piece)?.color || store.project.fabric.color).slice(1), 16);
   const L = (0.2126 * ((lum >> 16) & 255) + 0.7152 * ((lum >> 8) & 255) + 0.0722 * (lum & 255)) / 255;
   l.color = L > 0.6 ? '#151515' : '#ffffff';
   l.y = pl.fixedY ? pl.y : pl.y + l.h / 2;
@@ -330,7 +337,7 @@ async function saveProject({ silent = false } = {}) {
   }
   const id = store.projectId || newId('p');
   store.projectId = id;
-  const thumb = app.viewer.renderViews(['front'], 360, 300)[0].toDataURL('image/jpeg', 0.82);
+  const thumb = app.viewer.renderViews([app.viewer.startView], 360, 300)[0].toDataURL('image/jpeg', 0.82);
   await putProject({ id, name: store.project.name, updated: Date.now(), garment: store.project.garmentId, thumb, data: store.serialize() });
   store.dirty = false;
   updateTitles();
@@ -390,7 +397,11 @@ async function openProjects() {
 // -------------------------------------------------------------------------------------------------- models
 function openModels() {
   const m = modal(t('chooseModel'), { wide: true });
-  const grid = h('div.models');
+  // two categories, opened on the one of the current product
+  const cats = [['textile', t('catTextile')], ['object', t('catObject')]], catOf = (c) => c.category || 'textile';
+  const grids = Object.fromEntries(cats.map(([k]) => [k, h('div.models')]));
+  const show = (k) => { for (const [id, g] of Object.entries(grids)) g.style.display = id === k ? '' : 'none'; m.body.scrollTop = 0; };
+  const current = catOf(app.catalog.find((c) => c.id === app.g?.id) || {});
   for (const c of app.catalog) {
     const img = h('img', { src: `${base}garments/thumbs/${c.id}.webp`, alt: '', loading: 'lazy' });
     img.onerror = () => { img.replaceWith(h('div.ph')); };
@@ -404,18 +415,20 @@ function openModels() {
       await setGarment(c.id);
       store.emit({ appearance: true, path: 'appearance.material' });
     };
-    grid.append(card);
+    grids[catOf(c)].append(card);
   }
-  m.body.append(grid);
+  m.body.append(seg(cats, current, show, 'cats'), ...Object.values(grids));
+  show(current);
 }
 
 // --------------------------------------------------------------------------------------------- export menu
 function buildExportMenu() {
   const menu = $('#exportMenu');
   const item = (title, sub, fn) => { const b = h('button', {}, h('span', {}, h('b', {}, title), h('small', {}, sub))); b.onclick = () => { menu.classList.remove('open'); fn(); }; return b; };
-  // three exports only: the turning 3D video, the photos PDF and the Illustrator mockup (project files are in
-  // "My projects")
+  // four exports: the 3D file to turn oneself, the turning video, the photos PDF and the Illustrator mockup (project
+  // files are in "My projects")
   menu.replaceChildren(
+    item(t('exportModel'), t('exportModelSub'), () => exportModel(app, projectSlug(app))),
     item(t('exportVideo'), t('exportVideoSub'), () => exportVideo(app)),
     item(t('exportPhotos'), t('exportPhotosSub'), () => exportPhotos(app)),
     item(t('exportMockup'), t('exportMockupSub'), () => exportMockup(app)),
@@ -489,7 +502,7 @@ function bindUI() {
   app.editor.onEdit = (l) => { store.select([l.id]); document.querySelector('.tabs [data-tab=design]').click(); };
   // 3D pane
   document.querySelectorAll('#camSeg button').forEach((b) => b.addEventListener('click', () => app.viewer.setView(b.dataset.cam)));
-  $('#btnResetView').addEventListener('click', () => app.viewer.setView('front'));
+  $('#btnResetView').addEventListener('click', () => app.viewer.setView(app.viewer.startView));
   $('#btnTurntable').addEventListener('click', () => { app.viewer.turntable = !app.viewer.turntable; $('#btnTurntable').classList.toggle('on', app.viewer.turntable); if (!app.viewer.turntable) app.viewer.group.rotation.y = 0; app.viewer.requestRender(); });
   $('#btnHanger').addEventListener('click', () => store.set('scene.hanger', !store.project.scene.hanger));
   $('#modelPicker').addEventListener('click', openModels);

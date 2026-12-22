@@ -25,7 +25,7 @@ Les codes sont enregistrés dans Firebase (base Cloud Firestore). Le mot de pass
 2. Onglet **Méthode de connexion** > **E-mail/Mot de passe** > **Activer** > **Enregistrer**.
 3. Onglet **Utilisateurs** > **Ajouter un utilisateur** :
    - e-mail : `admin@flocagestudio.web.app`
-   - mot de passe : `Donajac?`
+   - mot de passe : celui que vous choisissez (long, utilisé nulle part ailleurs). Ne l'écrivez dans aucun fichier du dépôt : il est public.
 4. **Ajouter un utilisateur**.
 
 Dans Flocage Studio, seul le mot de passe est demandé.
